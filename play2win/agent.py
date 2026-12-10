@@ -142,6 +142,10 @@ class AgentRunner:
         return True
 
     def _publish(self,update:dict):
+        # A hidden dashboard preview should not enqueue video frames or force
+        # the Tk side to resize/encode them. Capture and perception continue.
+        if not getattr(self,"show_video_preview",True) and "frame" in update:
+            update={key:value for key,value in update.items() if key!="frame"}
         now=time.monotonic()
         # Avoid full-table observation statistics scans in the real-time loop.
         # The dashboard can tolerate a five-second metrics refresh; the frame,
@@ -713,7 +717,8 @@ class AgentRunner:
                     self._last_state=scene.state
                     stage_t=time.perf_counter()
                     if self.frames % 2 == 0:
-                        overlay=self.vision.annotate(frame,scene,decision.predicted if self.debug else None) if self.debug else frame
+                        overlay=(self.vision.annotate(frame,scene,decision.predicted)
+                                 if self.debug and getattr(self,"show_video_preview",True) else frame)
                         self._publish({"frame":overlay,"scene":scene,"decision_obj":decision})
                     else:
                         self._publish({"scene":scene,"decision_obj":decision})

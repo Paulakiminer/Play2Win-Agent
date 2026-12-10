@@ -52,7 +52,9 @@ class Dashboard:
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
         self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
         self.auto_var = tk.BooleanVar(value=self.runner.auto_restart)
-        self.hide_annotations_var = tk.BooleanVar(value=not self.runner.debug)
+        self.hide_video_preview_var = tk.BooleanVar(value=bool(
+            self.runner.store.get_setting("hide_video_preview",config.get("hide_video_preview",True))))
+        self.runner.show_video_preview = not self.hide_video_preview_var.get()
         self.auth_var = tk.BooleanVar(value=bool(config.get("ranked_automation_permitted", False)))
         self.max_attempts = tk.IntVar(value=int(config.get("max_attempts", 0)))
         self.delay = tk.DoubleVar(value=float(config.get("attempt_delay_s", 1.5)))
@@ -76,6 +78,7 @@ class Dashboard:
         self.root.columnconfigure(1, weight=4)
         self.root.rowconfigure(0, weight=1)
         left = ttk.Frame(self.root, padding=10)
+        self.feed_panel=left
         left.grid(row=0, column=0, sticky="nsew")
         right = ttk.Frame(self.root, padding=(4, 10, 10, 10))
         right.grid(row=0, column=1, sticky="nsew")
@@ -85,12 +88,18 @@ class Dashboard:
         feed_header.grid(row=0,column=0,sticky="ew",pady=(0,8))
         feed_header.columnconfigure(0,weight=1)
         ttk.Label(feed_header,text="Play2Win live feed",font=("Segoe UI",14,"bold")).grid(row=0,column=0,sticky="w")
-        ttk.Checkbutton(feed_header,text="Hide video annotations (keep stats)",
-                        variable=self.hide_annotations_var,
-                        command=self._toggle_video_annotations).grid(row=0,column=1,sticky="e",padx=(8,0))
+        ttk.Checkbutton(feed_header,text="Hide video preview (keep stats)",
+                        variable=self.hide_video_preview_var,
+                        command=self._toggle_video_preview).grid(row=1,column=0,columnspan=2,sticky="w",pady=(3,0))
         self.feed = ttk.Label(left, text="Feed will appear after Start", anchor="center",
                               background="#090d18", foreground="#eaf4ff")
-        self.feed.grid(row=1, column=0, sticky="nsew")
+        self.feed_hidden_label=ttk.Label(left,text="Live preview hidden; capture and automation continue.")
+        if self.hide_video_preview_var.get():
+            left.rowconfigure(1,weight=0)
+            self.feed_hidden_label.grid(row=1,column=0,sticky="w",pady=4)
+        else:
+            left.rowconfigure(1,weight=1)
+            self.feed.grid(row=1,column=0,sticky="nsew")
         ttk.Label(left, textvariable=self.detail_var, wraplength=560).grid(row=2, column=0, sticky="ew", pady=(8, 0))
 
         notebook = ttk.Notebook(right)
@@ -161,14 +170,27 @@ class Dashboard:
             value.grid(row=i, column=1, sticky="e", padx=(8, 0))
             self.metric_labels[key] = value
 
-    def _toggle_video_annotations(self):
-        """Hide/show local detection drawings without changing phone HUD or stats."""
-        show_annotations=not self.hide_annotations_var.get()
-        self.runner.debug=show_annotations
-        self.runner.config["debug_overlay"]=show_annotations
-        self.config["debug_overlay"]=show_annotations
-        self.runner.log("Video detection annotations %s; dashboard stats remain visible",
-                        "shown" if show_annotations else "hidden")
+    def _toggle_video_preview(self):
+        """Hide the dashboard video widget while keeping capture and stats live."""
+        hidden=bool(self.hide_video_preview_var.get())
+        self.runner.show_video_preview=not hidden
+        self.runner.config["hide_video_preview"]=hidden
+        self.config["hide_video_preview"]=hidden
+        try:
+            self.runner.store.set_setting("hide_video_preview",hidden)
+        except Exception as exc:
+            self.runner.log("Could not save dashboard video preference: %s",exc)
+        if hidden:
+            self.feed_panel.rowconfigure(1,weight=0)
+            self.feed.grid_remove()
+            self.feed_hidden_label.grid(row=1,column=0,sticky="w",pady=4)
+        else:
+            self.feed_panel.rowconfigure(1,weight=1)
+            self.feed_hidden_label.grid_remove()
+            self.feed.grid(row=1,column=0,sticky="nsew")
+        self.image_ref=None
+        self.runner.log("Dashboard live video preview %s; stats and phone capture continue",
+                        "hidden" if hidden else "shown")
 
     def _build_ai(self, frame):
         frame.columnconfigure(0, weight=1)
@@ -807,7 +829,7 @@ class Dashboard:
                                     f"| orbs={len(scene.orbs)} | obstacle={scene.next_obstacle_x} "
                                     f"| observations={collection.get('observation_frames', 0)}")
             frame = update.get("frame")
-            if frame is not None:
+            if frame is not None and self.runner.show_video_preview:
                 max_w, max_h = 620, 760
                 h, w = frame.shape[:2]
                 scale = min(max_w / w, max_h / h)

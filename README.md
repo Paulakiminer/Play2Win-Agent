@@ -79,7 +79,7 @@ When OCR identifies the exact **No Active Contest** notice, the runner taps its 
 
 Three tabs:
 
-- **Control** — live phone feed, ADB device, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency. **Hide video annotations (keep stats)** disables the optional detection drawings over the mirrored feed; the game HUD and dashboard statistics remain visible.
+- **Control** — live phone feed, ADB device, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency. The preview starts hidden. **Hide live video preview (keep stats)** removes the dashboard video widget and stops sending preview frames to Tk; phone capture, automation and dashboard statistics continue. Uncheck it to show the preview again.
 - **AI & training** — active policy and checkpoint, real-device transition count, best algorithm, simulator training steps, gradient updates, best evaluation passages/reward, promotion timestamp, and Start / Stop training plus Reload policy.
 - **History** — verified score audit, attempts, best/average score, orbs, collisions, and the live log.
 

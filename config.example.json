@@ -36,5 +36,6 @@
   "ranked_rules_authorize_automation": false,
   "run_duration_minutes": 120,
   "shutdown_after_run": false,
-  "target_fps": 60
+  "target_fps": 60,
+  "hide_video_preview": true
 }
