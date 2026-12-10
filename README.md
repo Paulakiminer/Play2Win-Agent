@@ -22,6 +22,7 @@ The dashboard can run either, and reports which one is actually in control.
 | The promotion slot could hold PPO but the loader only built RecurrentPPO | "AI mode" failed to load the promoted checkpoint | Algorithm-aware `PolicyWrapper.load` |
 | Simulator and device encoded velocity/acceleration at different scales (0.6× and 0.1×) | A sim-trained policy saw inputs it never trained on | One shared observation contract in `rl.scene_observation` and `device_env` |
 | Ranked verification rejected any menu containing the word "PRACTICE" | Real-device training could never start | Verify `RANKED` is visible and Practice is not reported selected; the calibrated Ranked button coordinate is still the only tap |
+| A full-screen ad after Play Ranked showed an English "Learn More" and "Close" panel along the bottom, so the top-right X detector missed it and OCR paused on an unknown popup | The run stayed stuck on an ad | OCR classifies the paired labels as an advertisement and the runner force-stops/relaunches without tapping the ad. A persistent unclassified button dialog after Ranked selection also triggers recovery if no attempt starts within 12 seconds. |
 
 ## Setup
 

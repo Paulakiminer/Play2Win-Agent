@@ -500,7 +500,7 @@ class AgentRunner:
                     stage_totals["popup"]+=(time.perf_counter()-stage_t)*1000
                     if popup:
                         self._popup_last_seen=time.monotonic()
-                        scene.state=ScreenState.POPUP
+                        scene.state=ScreenState.AD if popup.kind=="advertisement" else ScreenState.POPUP
                         scene.player=None
                         scene.player_box=None
                         scene.orbs=[]
@@ -679,6 +679,17 @@ class AgentRunner:
                                 if signature!=self._last_popup_signature:
                                     self._last_popup_signature=signature
                                     self.log("Unrecognized game popup; input paused: %s",scene.popup_text[:100].replace("\n"," "))
+                            # OCR is asynchronous. If an unknown button-bearing
+                            # interstitial remains after selecting Ranked and
+                            # no attempt starts, force-stop/relaunch instead of
+                            # leaving the runner paused indefinitely.
+                            if (self.automation_allowed and self.attempt_id is None and self._menu_tapped
+                                    and scene.popup_kind in ("checking", "unknown")
+                                    and time.monotonic()-self._menu_tap_at>=12.0
+                                    and time.monotonic()-self._last_ad_restart>6.0):
+                                self._last_ad_restart=time.monotonic()
+                                self.log("Unclassified popup persisted after Play Ranked; force-stopping and relaunching the app")
+                                self._restart()
                         if self.attempt_id and time.monotonic()-self.attempt_started>30 and scene.popup_kind=="no_active_contest":
                             self._finish_attempt(scene,"ranked_contest_unavailable",status="interrupted")
                     elif scene.state==ScreenState.FAILED_PROMPT:
