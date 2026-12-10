@@ -1,0 +1,827 @@
+"""Tkinter dashboard for the live feed, controller, AI policy and history."""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk, messagebox, simpledialog, filedialog
+
+import cv2
+
+from .agent import AgentRunner
+
+ROOT = Path(__file__).resolve().parents[1]
+MODE_LABELS = {"automation": "Automation (Ranked)", "ai": "AI (Ranked, learned policy)"}
+MODE_KEYS = {label: key for key, label in MODE_LABELS.items()}
+
+
+def _short(path, limit=42):
+    if not path:
+        return "—"
+    text = str(path)
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+class Dashboard:
+    def __init__(self, config: dict, instance_guard=None):
+        self.config = config
+        self.instance_guard = instance_guard
+        self.runner = AgentRunner(config)
+        self.root = tk.Tk()
+        self.root.title("Play2Win Autonomous Agent")
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = max(860, min(1020, screen_w - 480))
+        height = max(620, min(940, screen_h - 90))
+        self.root.geometry(f"{width}x{height}+0+0")
+        self.root.minsize(840, 620)
+        self.image_ref = None
+        self.training_proc = None
+        self._train_log = None
+        self.score_review_window = None
+        self.score_review_photo = None
+        self.score_review_items = []
+        self.score_review_index = 0
+        self.status_var = tk.StringVar(value="Stopped")
+        self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
+        self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
+        self.auto_var = tk.BooleanVar(value=self.runner.auto_restart)
+        self.debug_var = tk.BooleanVar(value=self.runner.debug)
+        self.auth_var = tk.BooleanVar(value=bool(config.get("ranked_automation_permitted", False)))
+        self.max_attempts = tk.IntVar(value=int(config.get("max_attempts", 0)))
+        self.delay = tk.DoubleVar(value=float(config.get("attempt_delay_s", 1.5)))
+        self.run_minutes = tk.IntVar(value=int(config.get("run_duration_minutes", 0)))
+        self.shutdown_after_run = tk.BooleanVar(value=bool(config.get("shutdown_after_run", False)))
+        self._run_deadline = None
+        self._shutdown_due = False
+        self.algo_var = tk.StringVar(value="recurrent_ppo")
+        self.train_steps = tk.IntVar(value=int(config.get("ai_training_timesteps", 8192)))
+        self.training_var = tk.StringVar(value="idle")
+        self._build()
+        self.root.protocol("WM_DELETE_WINDOW", self._close)
+        self.root.after(70, self._poll)
+        self.root.after(500, self._check_run_deadline)
+        if bool(config.get("auto_start", True)):
+            self.root.after(500, self._start)
+
+    # ---------------------------------------------------------------- layout
+    def _build(self):
+        self.root.columnconfigure(0, weight=5)
+        self.root.columnconfigure(1, weight=4)
+        self.root.rowconfigure(0, weight=1)
+        left = ttk.Frame(self.root, padding=10)
+        left.grid(row=0, column=0, sticky="nsew")
+        right = ttk.Frame(self.root, padding=(4, 10, 10, 10))
+        right.grid(row=0, column=1, sticky="nsew")
+        left.rowconfigure(1, weight=1)
+        left.columnconfigure(0, weight=1)
+        ttk.Label(left, text="Play2Win live feed", font=("Segoe UI", 14, "bold")).grid(row=0, column=0, sticky="w", pady=(0, 8))
+        self.feed = ttk.Label(left, text="Feed will appear after Start", anchor="center",
+                              background="#090d18", foreground="#eaf4ff")
+        self.feed.grid(row=1, column=0, sticky="nsew")
+        ttk.Label(left, textvariable=self.detail_var, wraplength=560).grid(row=2, column=0, sticky="ew", pady=(8, 0))
+
+        notebook = ttk.Notebook(right)
+        notebook.pack(fill="both", expand=True)
+        self.control_tab = ttk.Frame(notebook, padding=10)
+        self.ai_tab = ttk.Frame(notebook, padding=10)
+        self.history_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(self.control_tab, text="Control")
+        notebook.add(self.ai_tab, text="AI && training")
+        notebook.add(self.history_tab, text="History")
+        self._build_control(self.control_tab)
+        self._build_ai(self.ai_tab)
+        self._build_history(self.history_tab)
+
+    def _build_control(self, frame):
+        frame.columnconfigure(0, weight=1)
+        self.status_label = ttk.Label(frame, textvariable=self.status_var, wraplength=360, font=("Segoe UI", 11, "bold"))
+        self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        self.observation_banner = ttk.Label(frame, text="", foreground="#b03030", font=("Segoe UI", 9, "bold"), wraplength=360)
+        self.observation_banner.grid(row=1, column=0, sticky="w", pady=(0, 6))
+
+        row = ttk.Frame(frame); row.grid(row=2, column=0, sticky="ew", pady=4)
+        ttk.Label(row, text="Mode").pack(side="left")
+        self.mode_box = ttk.Combobox(row, textvariable=self.mode_var, values=tuple(MODE_LABELS.values()),
+                                     state="readonly", width=20)
+        self.mode_box.pack(side="left", padx=6)
+        self.mode_box.bind("<<ComboboxSelected>>", self._mode_changed)
+        buttons = ttk.Frame(frame); buttons.grid(row=3, column=0, sticky="ew", pady=4)
+        ttk.Button(buttons, text="Start", command=self._start).pack(side="left", expand=True, fill="x", padx=2)
+        ttk.Button(buttons, text="Pause / Resume", command=self.runner.pause).pack(side="left", expand=True, fill="x", padx=2)
+        ttk.Button(buttons, text="Stop", command=self.runner.stop).pack(side="left", expand=True, fill="x", padx=2)
+        ttk.Button(frame, text="Restart attempt", command=self.runner.request_restart).grid(row=4, column=0, sticky="ew", pady=4)
+        ttk.Checkbutton(frame, text="I authorize automated Ranked play on this device",
+                        variable=self.auth_var, command=self._set_authorization).grid(row=5, column=0, sticky="w")
+        ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
+                        command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=6, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(frame, text="Show debug overlays", variable=self.debug_var,
+                        command=lambda: setattr(self.runner, "debug", self.debug_var.get())).grid(row=7, column=0, sticky="w", pady=2)
+        labels = ttk.Frame(frame); labels.grid(row=8, column=0, sticky="ew", pady=4)
+        ttk.Button(labels, text="Label event", command=self._label_event).pack(side="left", padx=2, expand=True, fill="x")
+        ttk.Button(labels, text="Correct detection", command=self._correct_detection).pack(side="left", padx=2, expand=True, fill="x")
+        ttk.Button(labels, text="Export dataset", command=self._export_observations).pack(side="left", padx=2, expand=True, fill="x")
+
+        limits = ttk.LabelFrame(frame, text="Run limits", padding=8); limits.grid(row=9, column=0, sticky="ew", pady=8)
+        ttk.Label(limits, text="Maximum attempts (0 = unlimited)").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(limits, from_=0, to=100000, textvariable=self.max_attempts, width=8,
+                    command=self._save_limits).grid(row=0, column=1, sticky="e")
+        ttk.Label(limits, text="Delay between attempts (s)").grid(row=1, column=0, sticky="w")
+        ttk.Spinbox(limits, from_=0, to=60, increment=.5, textvariable=self.delay, width=8,
+                    command=self._save_limits).grid(row=1, column=1, sticky="e")
+        ttk.Button(limits, text="Apply", command=self._apply_run_options).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        ttk.Label(limits, text="End after (minutes; 0 = no time limit)").grid(row=3, column=0, sticky="w")
+        ttk.Spinbox(limits, from_=0, to=10080, increment=5, textvariable=self.run_minutes, width=8).grid(row=3, column=1, sticky="e")
+        ttk.Checkbutton(limits, text="Shut down this computer when timed run ends",
+                        variable=self.shutdown_after_run).grid(row=4, column=0, columnspan=2, sticky="w")
+        ttk.Button(limits, text="Cancel scheduled shutdown", command=self._cancel_shutdown).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+
+        metrics = ttk.LabelFrame(frame, text="Current observation", padding=8); metrics.grid(row=10, column=0, sticky="ew", pady=4)
+        self.metric_labels = {}
+        fields = (("device", "ADB device"), ("state", "Game state"), ("player", "Player x,y"),
+                  ("velocity", "Vertical velocity"),
+                  ("shields", "Shields"), ("current_score", "Current score (verified only)"),
+                  ("risk", "Predicted risk"), ("decision", "Current action"),
+                  ("attempt_seconds", "Attempt time (s)"), ("passages", "Obstacle passages"),
+                  ("fps", "Loop FPS"), ("capture_age_ms", "Frame age (ms)"),
+                  ("processing_ms", "Processing (ms)"))
+        for i, (key, label) in enumerate(fields):
+            ttk.Label(metrics, text=label).grid(row=i, column=0, sticky="w")
+            value = ttk.Label(metrics, text="—", wraplength=200)
+            value.grid(row=i, column=1, sticky="e", padx=(8, 0))
+            self.metric_labels[key] = value
+
+    def _build_ai(self, frame):
+        frame.columnconfigure(0, weight=1)
+        info = ttk.LabelFrame(frame, text="Active policy and checkpoints", padding=8)
+        info.grid(row=0, column=0, sticky="ew")
+        self.ai_labels = {}
+        fields = (("policy", "Active policy"), ("checkpoint", "Loaded checkpoint"),
+                  ("transitions", "Real-device transitions"), ("algorithm", "Best algorithm"),
+                  ("timesteps", "Simulator training steps"), ("gradient_updates", "Gradient updates"),
+                  ("mean_passages", "Best evaluation passages"), ("mean_reward", "Best evaluation reward"),
+                  ("promoted_at", "Promoted at"), ("best_checkpoint", "Best checkpoint"))
+        for i, (key, label) in enumerate(fields):
+            ttk.Label(info, text=label).grid(row=i, column=0, sticky="w")
+            value = ttk.Label(info, text="—", wraplength=210)
+            value.grid(row=i, column=1, sticky="e", padx=(8, 0))
+            self.ai_labels[key] = value
+
+        train = ttk.LabelFrame(frame, text="Simulator training", padding=8)
+        train.grid(row=1, column=0, sticky="ew", pady=8)
+        ttk.Label(train, text="Algorithm").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(train, textvariable=self.algo_var, values=("recurrent_ppo", "ppo", "dqn"),
+                     state="readonly", width=16).grid(row=0, column=1, sticky="e")
+        ttk.Label(train, text="Timesteps").grid(row=1, column=0, sticky="w")
+        ttk.Spinbox(train, from_=512, to=200000, increment=512, textvariable=self.train_steps,
+                    width=10).grid(row=1, column=1, sticky="e")
+        buttons = ttk.Frame(train); buttons.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Button(buttons, text="Start training", command=self._start_training).pack(side="left", expand=True, fill="x", padx=2)
+        ttk.Button(buttons, text="Stop training", command=self._stop_training).pack(side="left", expand=True, fill="x", padx=2)
+        ttk.Button(train, text="Reload policy", command=self._reload_policy).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Label(train, textvariable=self.training_var, wraplength=340).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(frame, text="Simulator training is not evidence of phone performance; "
+                              "a checkpoint is only promoted when it beats the recorded best evaluation.",
+                  wraplength=350, foreground="#555").grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
+    def _build_history(self, frame):
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+        stats = ttk.LabelFrame(frame, text="Attempt history and score audit", padding=8)
+        stats.grid(row=0, column=0, sticky="ew")
+        self.stats_labels = {}
+        keys = (("attempts", "Completed attempts"), ("total_score", "Verified Ranked total"),
+                ("last_24h", "Ranked verified points — last 24 hours (completed attempts)"), ("since_program_start", "Ranked verified points — since this launch"),
+                ("unverified_score_total", "Legacy points not verified"), ("score_review", "Score entries to review"),
+                ("best_score", "Highest verified score"), ("average_score", "Average verified score"),
+                ("last_score", "Last verified score"), ("best_duration", "Best survival (s)"),
+                ("passages", "Obstacle passages"), ("green_orbs", "Green orbs collected"),
+                ("blue_orbs", "Blue orbs collected"), ("collisions", "Collisions"))
+        for i, (key, label) in enumerate(keys):
+            ttk.Label(stats, text=label).grid(row=i, column=0, sticky="w")
+            value = ttk.Label(stats, text="—", font=("Segoe UI", 10, "bold"))
+            value.grid(row=i, column=1, sticky="e", padx=(8, 0))
+            self.stats_labels[key] = value
+        self.review_scores_button = ttk.Button(stats, text="Review unverified scores",
+                                                command=self._open_score_review)
+        self.review_scores_button.grid(row=len(keys), column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        logbox = ttk.LabelFrame(frame, text="Recent activity", padding=6)
+        logbox.grid(row=1, column=0, sticky="nsew", pady=8)
+        self.log_text = tk.Text(logbox, height=10, wrap="word", state="disabled", font=("Consolas", 8))
+        self.log_text.pack(fill="both", expand=True)
+
+    # --------------------------------------------------------------- actions
+    def _mode_changed(self, event=None):
+        """Apply a mode the user picks, including while the agent is running."""
+        mode = MODE_KEYS.get(self.mode_var.get(), "automation")
+        if mode == "ai" and not self.runner.learned_policy:
+            messagebox.showwarning(
+                "No AI checkpoint",
+                "AI mode needs a trained checkpoint. Load one from the AI tab first;\n"
+                "the mode was left unchanged.", parent=self.root)
+            self.mode_var.set(MODE_LABELS.get(self.runner.runtime_mode, MODE_LABELS['automation']))
+            return
+        self.runner.set_runtime_mode(mode)
+        self._update_banner()
+        self.status_var.set(self.runner.status)
+        self.detail_var.set(
+            f"Mode: {MODE_LABELS[mode]} | "
+            f"{'Ranked input enabled' if self.runner.automation_allowed else 'no gameplay input will be sent'}"
+        )
+        self.runner.log("Runtime mode changed to %s", MODE_LABELS[mode])
+
+    def _save_limits(self):
+        self.runner.config["max_attempts"] = max(0, self.max_attempts.get())
+        self.runner.config["attempt_delay_s"] = max(0, min(60, self.delay.get()))
+        self.config["run_duration_minutes"] = max(0, int(self.run_minutes.get()))
+        self.config["shutdown_after_run"] = bool(self.shutdown_after_run.get())
+        (ROOT / "config.json").write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+
+    def _apply_run_options(self):
+        self._save_limits()
+        minutes = max(0, int(self.run_minutes.get()))
+        self._run_deadline = time.monotonic() + minutes * 60 if minutes else None
+        self._shutdown_due = False
+        if minutes:
+            shutdown_text = "; computer shuts down at expiry" if self.shutdown_after_run.get() else "; computer stays on"
+            self.status_var.set(f"Applied: run ends in {minutes} minutes{shutdown_text}")
+            self.runner.log("Run limit applied: %d minutes; shutdown_on_expiry=%s", minutes, self.shutdown_after_run.get())
+        else:
+            self.status_var.set("Applied: no run time limit; computer will stay on")
+            self.runner.log("Run time limit cleared")
+
+    def _set_authorization(self):
+        value = bool(self.auth_var.get())
+        self.runner.config["ranked_automation_permitted"] = value
+        rules_permit = bool(self.config.get("ranked_rules_authorize_automation", False))
+        self.runner.automation_allowed = value and rules_permit and self.config.get("game_mode") == "ranked" and \
+            self.runner.runtime_mode in ("automation", "ai")
+        self.runner.log("Ranked input permission %s", "active" if self.runner.automation_allowed else "disabled; rule authorization not established")
+        self._update_banner()
+
+    def _update_banner(self):
+        mode = self.runner.runtime_mode
+        if not self.runner.automation_allowed:
+            text = f"{MODE_LABELS.get(mode, mode)} selected — RANKED INPUT DISABLED (authorization not established)"
+        elif mode == "ai":
+            text = "AI POLICY ACTIVE — taps are chosen by the loaded checkpoint"
+        else:
+            text = "AUTOMATION MODE — heuristic controller is tapping"
+        self.observation_banner.configure(text=text,
+                                          foreground="#b03030" if "ONLY" in text or "DISABLED" in text else "#1a7f37")
+
+    def _start(self):
+        self._save_limits()
+        mode = MODE_KEYS.get(self.mode_var.get(), "automation")
+        if mode == "ai" and not self.runner.learned_policy:
+            messagebox.showerror(
+                "No AI checkpoint",
+                "AI mode needs a trained checkpoint.\n\nTrain one from the AI tab, or wait for the "
+                "promotion gate to write checkpoints/gameplay/active/policy.zip.",
+                parent=self.root)
+            return
+        self.runner.set_runtime_mode(mode)
+        self._update_banner()
+        self._apply_run_options()
+        self.runner.start()
+
+    def _check_run_deadline(self):
+        if self._run_deadline is not None and time.monotonic() >= self._run_deadline:
+            self._run_deadline = None
+            self._shutdown_due = bool(self.shutdown_after_run.get())
+            self.status_var.set("Time limit reached; finishing current attempt and stopping")
+            self.runner.log("Run duration limit reached; stopping the agent")
+            self.runner.stop()
+        if self._shutdown_due and not self.runner.running:
+            self._shutdown_due = False
+            try:
+                result = subprocess.run(["shutdown.exe", "/s", "/t", "60", "/c",
+                                         "Play2Win timed run finished. Shutdown in 60 seconds; run shutdown /a to cancel."],
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8)
+                if result.returncode:
+                    raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"shutdown.exe exited {result.returncode}")
+                self.runner.log("Timed run ended; Windows shutdown scheduled with 60-second cancellation window")
+                self.status_var.set("Run ended; app is closing and Windows shutdown is scheduled in 60 seconds (shutdown /a cancels)")
+                self._stop_training()
+                self.runner.close()
+                self.root.destroy()
+                return
+            except Exception as exc:
+                self.status_var.set(f"Run finished; shutdown could not be scheduled: {exc}")
+                self.runner.log("Failed scheduling system shutdown: %s", exc)
+        self.root.after(500, self._check_run_deadline)
+
+    def _cancel_shutdown(self):
+        try:
+            subprocess.run(["shutdown.exe", "/a"], check=False, capture_output=True, timeout=5)
+            self.status_var.set("Pending Windows shutdown cancelled (if one was scheduled)")
+        except Exception as exc:
+            messagebox.showerror("Shutdown cancel failed", str(exc), parent=self.root)
+
+    def _reload_policy(self):
+        if self.runner.reload_policy():
+            self.runner.log("Policy reloaded: %s", self.runner.learned_policy_path)
+        else:
+            self.runner.log("No checkpoint was loaded")
+        self._refresh_ai({})
+
+    def _start_training(self):
+        if self.training_proc and self.training_proc.poll() is None:
+            return
+        algorithm = self.algo_var.get()
+        steps = max(512, int(self.train_steps.get()))
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        log_path = ROOT / "logs" / f"train_{algorithm}.log"
+        self._train_log = log_path.open("w", encoding="utf-8")
+        self.training_proc = subprocess.Popen(
+            [sys.executable, "-m", "play2win.main", "--mode", "train",
+             "--algorithm", algorithm, "--timesteps", str(steps)],
+            cwd=str(ROOT), stdout=self._train_log, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL)
+        self.training_var.set(f"training {algorithm} for {steps} steps (log: logs/{log_path.name})")
+        self.runner.log("Started %s simulator training for %d steps", algorithm, steps)
+
+    def _stop_training(self):
+        if self.training_proc and self.training_proc.poll() is None:
+            self.training_proc.terminate()
+            try:
+                self.training_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.training_proc.kill()
+            self.training_var.set("training stopped")
+            self.runner.log("Simulator training stopped")
+
+    def _poll_training(self):
+        if self.training_proc is None:
+            return
+        code = self.training_proc.poll()
+        if code is None:
+            return
+        if self._train_log:
+            self._train_log.close()
+            self._train_log = None
+        self.training_proc = None
+        self.training_var.set(f"training finished (exit {code})")
+        self.runner.log("Simulator training finished with exit code %s", code)
+        if self.runner.reload_policy():
+            self.runner.log("Promoted policy loaded: %s", self.runner.learned_policy_path)
+
+    def _label_event(self):
+        kinds = ("attempt_start", "obstacle_passage", "collision", "shield_consumption",
+                 "green_orb_collection", "blue_orb_collection", "power_up_activation", "death", "other")
+        kind = simpledialog.askstring("Label observation event", "Event type:\n" + ", ".join(kinds), parent=self.root)
+        if not kind:
+            return
+        note = simpledialog.askstring("Event note", "Optional note", parent=self.root) or ""
+        try:
+            oid = self.runner.store.latest_observation_id()
+            self.runner.store.label(oid, self.runner.attempt_id, kind.strip(), note=note)
+            self.runner.log("Manual event label: %s at observation %s", kind, oid)
+        except Exception as exc:
+            messagebox.showerror("Could not save label", str(exc), parent=self.root)
+
+    def _correct_detection(self):
+        field = simpledialog.askstring("Correct detection", "Field (player, gap, shields, blue_progress, power_active, orbs)", parent=self.root)
+        if not field:
+            return
+        value = simpledialog.askstring("Correct detection", "Correct value as JSON (example: [0.4,0.6] or 2)", parent=self.root)
+        if value is None:
+            return
+        try:
+            parsed = json.loads(value)
+            oid = self.runner.store.latest_observation_id()
+            self.runner.store.label(oid, self.runner.attempt_id, "detection_correction",
+                                    field.strip(), parsed, True, "manual user correction")
+            self.runner.log("Detection correction saved: %s at observation %s", field, oid)
+        except Exception as exc:
+            messagebox.showerror("Invalid correction", str(exc), parent=self.root)
+
+    def _export_observations(self):
+        target = filedialog.asksaveasfilename(parent=self.root, title="Export observation dataset",
+                                              defaultextension=".jsonl", initialfile="play2win_observations.jsonl",
+                                              filetypes=[("JSON Lines", "*.jsonl")])
+        if not target:
+            return
+        try:
+            raw, labels = self.runner.store.export_dataset(target)
+            messagebox.showinfo("Dataset exported", f"Observations: {raw}\nLabels: {labels}", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("Export failed", str(exc), parent=self.root)
+
+    def _open_score_review(self):
+        if self.score_review_window and self.score_review_window.winfo_exists():
+            self.score_review_window.lift()
+            self._refresh_score_review_queue()
+            return
+        try:
+            self.score_review_items = self.runner.store.unverified_score_queue()
+        except Exception as exc:
+            messagebox.showerror("Could not load score review queue", str(exc), parent=self.root)
+            return
+        if not self.score_review_items:
+            messagebox.showinfo("Score review", "There are no unverified completed Ranked scores to review.",
+                                parent=self.root)
+            return
+        self.score_review_index = 0
+        win = tk.Toplevel(self.root)
+        self.score_review_window = win
+        win.title("Review unverified Ranked scores")
+        win.geometry("700x900")
+        win.minsize(620, 700)
+        win.transient(self.root)
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(2, weight=1)
+        self.score_review_heading = ttk.Label(win, text="", font=("Segoe UI", 12, "bold"))
+        self.score_review_heading.grid(row=0, column=0, sticky="w", padx=12, pady=(12, 4))
+        self.score_review_details = ttk.Label(win, text="", justify="left", wraplength=640)
+        self.score_review_details.grid(row=1, column=0, sticky="ew", padx=12, pady=4)
+        self.score_review_image = ttk.Label(win, text="", anchor="center")
+        self.score_review_image.grid(row=2, column=0, sticky="nsew", padx=12, pady=6)
+        entry_frame = ttk.Frame(win, padding=(12, 4))
+        entry_frame.grid(row=3, column=0, sticky="ew")
+        entry_frame.columnconfigure(1, weight=1)
+        ttk.Label(entry_frame, text="Correct score").grid(row=0, column=0, sticky="w")
+        self.score_review_value = tk.StringVar()
+        self.score_review_entry = ttk.Entry(entry_frame, textvariable=self.score_review_value)
+        self.score_review_entry.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        self.score_review_feedback = ttk.Label(win, text="", wraplength=640)
+        self.score_review_feedback.grid(row=4, column=0, sticky="ew", padx=12, pady=4)
+        scan_row = ttk.Frame(win, padding=(12, 4, 12, 4))
+        scan_row.grid(row=5, column=0, sticky="ew")
+        self.scan_score_ocr_button = ttk.Button(
+            scan_row, text="Scan all pending screenshots",
+            command=self._scan_pending_score_screenshots)
+        self.scan_score_ocr_button.pack(side="left", padx=3)
+        self.train_score_ocr_button = ttk.Button(scan_row, text="Train OCR from corrections",
+                                                 command=self._train_score_ocr_from_corrections)
+        self.train_score_ocr_button.pack(side="left", padx=3)
+        buttons = ttk.Frame(win, padding=(12, 4, 12, 12))
+        buttons.grid(row=6, column=0, sticky="ew")
+        ttk.Button(buttons, text="Previous", command=self._score_review_previous).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Skip", command=self._score_review_next).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Retry OCR", command=self._retry_score_ocr).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Refresh list", command=self._refresh_score_review_queue).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Confirm score & next", command=self._confirm_reviewed_score).pack(
+            side="right", padx=3)
+        ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right", padx=3)
+        win.bind("<Return>", lambda _event: self._confirm_reviewed_score())
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        self._show_score_review_item()
+
+    def _scan_pending_score_screenshots(self):
+        """Batch scan screenshots, auto-verifying only matches to manual labels."""
+        if not self.score_review_window or not self.score_review_window.winfo_exists():
+            return
+        if getattr(self,"_score_ocr_scan_running",False):
+            return
+        try:
+            items=self.runner.store.unverified_score_queue()
+            manual_scores=self.runner.store.manually_verified_score_index()
+        except Exception as exc:
+            self.score_review_feedback.configure(text=f"Could not prepare the OCR scan: {exc}")
+            return
+        if not items:
+            self.score_review_feedback.configure(text="No pending screenshots remain to scan.")
+            return
+        self._score_ocr_scan_running=True
+        self.scan_score_ocr_button.configure(state="disabled")
+        self.score_review_feedback.configure(
+            text=f"Scanning {len(items)} pending attempts against {len(manual_scores)} distinct manually verified score values…")
+
+        def progress(done,total):
+            try:
+                self.root.after(0,lambda d=done,t=total:self._score_ocr_scan_progress(d,t))
+            except Exception:
+                pass
+
+        def worker():
+            try:
+                from .ocr import ScoreReader
+                from .score_ocr import scan_pending_screenshots
+                results=scan_pending_screenshots(items,ScoreReader(),manual_scores,progress)
+                self.root.after(0,lambda values=results:self._score_ocr_scan_finished(values,None))
+            except Exception as exc:
+                try:
+                    self.root.after(0,lambda err=str(exc):self._score_ocr_scan_finished(None,err))
+                except Exception:
+                    pass
+
+        threading.Thread(target=worker,name="batch-score-ocr",daemon=True).start()
+
+    def _score_ocr_scan_progress(self,done,total):
+        if self.score_review_window and self.score_review_window.winfo_exists():
+            self.score_review_feedback.configure(text=f"Scanning pending score screenshots… {done}/{total}")
+
+    def _score_ocr_scan_finished(self,results,error):
+        self._score_ocr_scan_running=False
+        if not self.score_review_window or not self.score_review_window.winfo_exists():
+            return
+        self.scan_score_ocr_button.configure(state="normal")
+        if error:
+            self.score_review_feedback.configure(text=f"Batch OCR scan failed: {error}")
+            return
+        counts={'duplicate_match':0,'candidate_needs_review':0,
+                'matching_value_nonresult_image':0,'unreadable':0,'no_screenshot':0,
+                'image_error':0,'ocr_error':0}
+        for result in results:
+            status=result['status']; counts[status]=counts.get(status,0)+1
+            aid=result['attempt_id']; score=result.get('score')
+            try:
+                if status=='duplicate_match':
+                    saved=self.runner.store.verify_score_ocr_duplicate(
+                        aid,score,result['matched_attempt_id'],result.get('source') or '',result.get('detail') or '')
+                    if not saved:
+                        counts['duplicate_match']-=1
+                        counts['changed_during_scan']=counts.get('changed_during_scan',0)+1
+                elif score is not None:
+                    self.runner.store.record_ocr_scan_candidate(
+                        aid,score,result.get('source') or '',result.get('detail') or '')
+            except Exception as exc:
+                counts['save_error']=counts.get('save_error',0)+1
+                self.runner.log("Batch OCR scan could not save attempt %s: %s",aid,exc)
+        self._refresh_score_review_queue()
+        self.score_review_feedback.configure(text=(
+            f"Scanned {len(results)} screenshots: {counts['duplicate_match']} matched a manually verified score and were marked verified; "
+            f"{counts['candidate_needs_review']+counts['matching_value_nonresult_image']} OCR suggestions still need your review; "
+            f"{counts['unreadable']} unreadable, {counts['no_screenshot']} missing screenshots, "
+            f"{counts['image_error']+counts['ocr_error']} scan errors. "
+            "Matching was limited to retained result-card screenshots; nearby observation frames stay unverified."))
+
+    def _train_score_ocr_from_corrections(self):
+        """Train a versioned digit CNN off the UI thread from human-confirmed scores."""
+        if not self.score_review_window or not self.score_review_window.winfo_exists():
+            return
+        self.train_score_ocr_button.configure(state="disabled")
+        self.score_review_feedback.configure(text="Collecting corrected result screenshots and training the local score OCR model…")
+
+        def worker():
+            try:
+                from .score_ocr import train_manual_corrections
+                result=train_manual_corrections()
+                self.root.after(0,lambda:self._score_ocr_training_finished(result,None))
+            except Exception as exc:
+                self.root.after(0,lambda err=str(exc):self._score_ocr_training_finished(None,err))
+
+        threading.Thread(target=worker,name="score-ocr-training",daemon=True).start()
+
+    def _score_ocr_training_finished(self,result,error):
+        if not self.score_review_window or not self.score_review_window.winfo_exists():
+            return
+        self.train_score_ocr_button.configure(state="normal")
+        if error:
+            self.score_review_feedback.configure(text=f"OCR training failed: {error}")
+            return
+        promoted="The CNN is now eligible for live OCR suggestions." if result.get("promoted_for_inference") else "The model was saved as a candidate; holdout accuracy was too low for live OCR use."
+        self.score_review_feedback.configure(text=(
+            f"Trained only from {result['attempts_used']} manually corrected attempts "
+            f"({result['digit_samples']} digit crops; {result['skipped_attempts'] and len(result['skipped_attempts']) or 0} attempts skipped). "
+            f"Held-out digit accuracy: {result['digit_accuracy']:.1%}; full-score accuracy: "
+            f"{result['full_score_correct']}/{result['test_attempts']} ({result['full_score_accuracy']:.1%}). "
+            f"{promoted} Checkpoint: {Path(result['checkpoint']).name}"))
+
+    def _refresh_score_review_queue(self):
+        if not self.score_review_window or not self.score_review_window.winfo_exists():
+            return
+        current_id = None
+        if self.score_review_items:
+            current_id = self.score_review_items[self.score_review_index]["id"]
+        try:
+            self.score_review_items = self.runner.store.unverified_score_queue()
+        except Exception as exc:
+            self.score_review_feedback.configure(text=f"Could not refresh the review queue: {exc}")
+            return
+        ids = [item["id"] for item in self.score_review_items]
+        if current_id in ids:
+            self.score_review_index = ids.index(current_id)
+        else:
+            self.score_review_index = 0
+        self._show_score_review_item()
+
+    def _show_score_review_item(self):
+        win = self.score_review_window
+        if not win or not win.winfo_exists():
+            return
+        if not self.score_review_items:
+            self.score_review_heading.configure(text="All available unverified scores have been reviewed.")
+            self.score_review_details.configure(text="The confirmed values are recorded in Ranked statistics.")
+            self.score_review_image.configure(image="", text="Review complete")
+            self.score_review_photo = None
+            self.score_review_value.set("")
+            self.score_review_feedback.configure(text="")
+            return
+        self.score_review_index %= len(self.score_review_items)
+        item = self.score_review_items[self.score_review_index]
+        self.score_review_heading.configure(
+            text=f"Attempt {item['id']}  —  {self.score_review_index + 1} of {len(self.score_review_items)}")
+        ended = item.get("ended_at")
+        ended_text = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ended)) if ended else "unknown"
+        old_score = item.get("score")
+        score_text = str(old_score) if old_score is not None else "unreadable"
+        source = item.get("image_source", "missing")
+        self.score_review_details.configure(
+            text=f"Ended: {ended_text}   |   Survival: {float(item.get('duration_s') or 0):.1f}s\n"
+                 f"Previous OCR result: {score_text} (unverified)   |   Screenshot: {source}\n"
+                 f"Reason: {item.get('cause') or 'not recorded'}")
+        if item.get("score_source") == "ocr_batch_candidate" and old_score is not None:
+            self.score_review_value.set(str(old_score))
+            self.score_review_feedback.configure(
+                text="Batch OCR suggestion is prefilled but unverified. Check the result card before confirming.")
+        else:
+            self.score_review_value.set("")
+            self.score_review_feedback.configure(text="Check the result card, enter its score, then confirm.")
+        self.score_review_photo = None
+        image_path = item.get("result_image_path")
+        if not image_path:
+            self.score_review_image.configure(image="", text="No screenshot retained for this older attempt.")
+            return
+        frame = cv2.imread(str(image_path))
+        if frame is None:
+            self.score_review_image.configure(image="", text=f"Screenshot could not be opened:\n{image_path}")
+            return
+        height, width = frame.shape[:2]
+        scale = min(620 / width, 640 / height, 1.0)
+        if scale < 1:
+            frame = cv2.resize(frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                               interpolation=cv2.INTER_AREA)
+        ok, encoded = cv2.imencode(".png", frame)
+        if not ok:
+            self.score_review_image.configure(image="", text="Screenshot could not be displayed.")
+            return
+        self.score_review_photo = tk.PhotoImage(data=base64.b64encode(encoded.tobytes()))
+        self.score_review_image.configure(image=self.score_review_photo, text="")
+
+    def _score_review_next(self):
+        if self.score_review_items:
+            self.score_review_index = (self.score_review_index + 1) % len(self.score_review_items)
+            self._show_score_review_item()
+
+    def _score_review_previous(self):
+        if self.score_review_items:
+            self.score_review_index = (self.score_review_index - 1) % len(self.score_review_items)
+            self._show_score_review_item()
+
+    def _retry_score_ocr(self):
+        if not self.score_review_items:
+            return
+        item = self.score_review_items[self.score_review_index]
+        image_path = item.get("result_image_path")
+        if not image_path:
+            self.score_review_feedback.configure(text="OCR cannot retry: this attempt has no retained screenshot.")
+            return
+        frame = cv2.imread(str(image_path))
+        if frame is None:
+            self.score_review_feedback.configure(text="OCR cannot retry: the screenshot file could not be opened.")
+            return
+        try:
+            score, source, detail = self.runner.score_reader.read_ranked_candidate(frame)
+        except Exception as exc:
+            self.score_review_feedback.configure(text=f"OCR retry failed: {exc}")
+            return
+        if score is None:
+            try:
+                from .score_ocr import predict_manual_model
+                suggestion=predict_manual_model(frame)
+            except Exception:
+                suggestion=None
+            if suggestion:
+                suggested,confidence,mean_confidence=suggestion
+                self.score_review_value.set(str(suggested))
+                self.score_review_feedback.configure(
+                    text=(f"Trained OCR suggests {suggested} (weakest digit {confidence:.1%}; "
+                          f"mean digit confidence {mean_confidence:.1%}). It could not independently verify this score. "
+                          "Check the screenshot before confirming."))
+                return
+            self.score_review_feedback.configure(text=f"OCR still cannot verify this score ({source}).")
+            return
+        self.score_review_value.set(str(score))
+        self.score_review_feedback.configure(
+            text=f"OCR suggests {score} ({source}). Verify it against the screenshot, then confirm.\n{detail[:240]}")
+
+    def _confirm_reviewed_score(self):
+        if not self.score_review_items:
+            return
+        item = self.score_review_items[self.score_review_index]
+        try:
+            value = int(self.score_review_value.get().strip())
+            self.runner.store.verify_score_manual(int(item["id"]), value)
+        except ValueError as exc:
+            messagebox.showerror("Invalid score", str(exc) or "Enter a whole number.",
+                                 parent=self.score_review_window)
+            return
+        except Exception as exc:
+            messagebox.showerror("Score was not saved", str(exc), parent=self.score_review_window)
+            return
+        self.runner.log("Attempt %s score manually verified as %d", item["id"], value)
+        self.score_review_items.pop(self.score_review_index)
+        if self.score_review_items:
+            self.score_review_index %= len(self.score_review_items)
+        self._refresh_review_stats()
+        self._show_score_review_item()
+
+    def _refresh_review_stats(self):
+        stats = self.runner.store.stats("ranked")
+        self.runner._stats_cache = stats
+        self.runner._stats_updated = time.monotonic()
+        pending = stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0)
+        self.review_scores_button.configure(text=f"Review unverified scores ({pending})")
+        self.stats_labels["score_review"].configure(
+            text=f"{stats.get('unverified_score_count', 0)} unverified, {stats.get('missing_score_count', 0)} missing")
+        self.runner._publish({})
+
+    # ----------------------------------------------------------------- poll
+    def _refresh_ai(self, update):
+        status = update.get("ai_status") or {}
+        policy = update.get("policy", self.runner.learned_policy_name)
+        self.ai_labels["policy"].configure(text=str(policy))
+        self.ai_labels["checkpoint"].configure(text=_short(update.get("policy_checkpoint") or self.runner.learned_policy_path))
+        self.ai_labels["transitions"].configure(text=str(update.get("transitions_collected", 0)))
+        self.ai_labels["algorithm"].configure(text=str(status.get("algorithm", "—")))
+        self.ai_labels["timesteps"].configure(text=str(status.get("timesteps", "—")))
+        self.ai_labels["gradient_updates"].configure(text=str(status.get("gradient_updates", "—")))
+        passages = status.get("mean_passages")
+        reward = status.get("mean_reward")
+        self.ai_labels["mean_passages"].configure(text="—" if passages is None else f"{float(passages):.1f}")
+        self.ai_labels["mean_reward"].configure(text="—" if reward is None else f"{float(reward):.2f}")
+        self.ai_labels["promoted_at"].configure(text=str(status.get("promoted_at", "—")))
+        self.ai_labels["best_checkpoint"].configure(text=_short(status.get("candidate")))
+
+    def _poll(self):
+        if self.instance_guard and self.instance_guard.consume_resume_request():
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+            self._start()
+        self._poll_training()
+        last_ai = {}
+        for update in self.runner.drain_updates():
+            self.status_var.set(update.get("status", self.runner.status))
+            stats = update.get("stats") or {}
+            collection = update.get("collection") or {}
+            for key, label in self.stats_labels.items():
+                if key in stats:
+                    value = stats[key]
+                    if key in ("last_24h", "since_program_start") and isinstance(value, dict):
+                        value = f"{value['score']:,} pts | {value['attempts']} scored | {value['missing_scores']} unverified/unreadable"
+                    if key == "score_review":
+                        value = f"{stats.get('unverified_score_count', 0)} unverified, {stats.get('missing_score_count', 0)} missing"
+                    label.configure(text=str(value if value is not None else "—"))
+            if hasattr(self, "review_scores_button"):
+                pending = stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0)
+                self.review_scores_button.configure(text=f"Review unverified scores ({pending})")
+            for key, label in self.metric_labels.items():
+                val = update.get(key)
+                if key == "player" and val:
+                    val = f"{val[0]:.0f}, {val[1]:.0f}"
+                elif key == "velocity" and val is not None:
+                    val = f"{val:.1f} px/s"
+                elif key == "risk" and val is not None:
+                    val = f"{val:.2f}"
+                elif key in ("processing_ms", "capture_age_ms", "fps", "attempt_seconds") and val is not None:
+                    val = f"{val:.1f}"
+                label.configure(text=str(val if val is not None else "—"))
+            if collection:
+                self.metric_labels["processing_ms"].configure(
+                    text=f"{update.get('processing_ms', 0):.1f} (obs {collection.get('observation_avg_ms', 0)} ms)")
+            scene = update.get("scene")
+            if scene:
+                self.detail_var.set(f"Attempt {update.get('attempt', 0)} | {scene.state.value} | shields={scene.shields} "
+                                    f"| orbs={len(scene.orbs)} | obstacle={scene.next_obstacle_x} "
+                                    f"| observations={collection.get('observation_frames', 0)}")
+            frame = update.get("frame")
+            if frame is not None:
+                max_w, max_h = 620, 760
+                h, w = frame.shape[:2]
+                scale = min(max_w / w, max_h / h)
+                view = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+                ok, encoded = cv2.imencode(".png", view)
+                if ok:
+                    self.image_ref = tk.PhotoImage(data=base64.b64encode(encoded.tobytes()))
+                    self.feed.configure(image=self.image_ref, text="")
+            if "log" in update:
+                self.log_text.configure(state="normal")
+                self.log_text.insert("end", update["log"] + "\n")
+                self.log_text.see("end")
+                self.log_text.configure(state="disabled")
+            last_ai = update
+        self._refresh_ai(last_ai)
+        self.root.after(70, self._poll)
+
+    def _close(self):
+        if self.runner.running and not messagebox.askyesno("Stop automation?", "Stop the agent and close the dashboard?"):
+            return
+        self._stop_training()
+        self.runner.close()
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+def launch(config: dict, instance_guard=None):
+    Dashboard(config, instance_guard).run()
