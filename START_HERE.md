@@ -50,6 +50,7 @@ AI mode requires a loadable policy checkpoint. Simulator training is not real-ph
 - **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to save the settings and update a run that is already active.
 - **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
 - Ranked score history labels distinguish verified points for the last 24 hours, verified points since this application launch, and unreadable or unverified scores.
+- Completed attempts without a retained screenshot are removed from the review queue and shown in the excluded count. Their records remain unverified and do not affect verified score totals.
 
 ## Troubleshooting
 

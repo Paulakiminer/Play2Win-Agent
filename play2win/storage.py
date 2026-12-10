@@ -44,6 +44,7 @@ class AttemptStore:
         CREATE TABLE IF NOT EXISTS events(
           id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER, timestamp REAL NOT NULL,
           kind TEXT NOT NULL, detail TEXT, FOREIGN KEY(attempt_id) REFERENCES attempts(id));
+        CREATE INDEX IF NOT EXISTS events_kind_attempt_idx ON events(kind,attempt_id);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY AUTOINCREMENT,attempt_id INTEGER,ts_capture REAL NOT NULL,screen_w INTEGER NOT NULL,screen_h INTEGER NOT NULL,capture_w INTEGER,capture_h INTEGER,state TEXT,confidence REAL,player_x REAL,player_y REAL,velocity REAL,acceleration REAL,orientation REAL,obstacle_x REAL,gap_top REAL,gap_bottom REAL,obstacle_speed REAL,shields INTEGER,blue_progress REAL,power_active INTEGER,orbs_json TEXT NOT NULL,image_path TEXT,processing_ms REAL NOT NULL,FOREIGN KEY(attempt_id) REFERENCES attempts(id));
         CREATE INDEX IF NOT EXISTS observation_time_idx ON observations(ts_capture);
@@ -142,7 +143,9 @@ class AttemptStore:
         self.flush_observations()
         rows=[dict(row) for row in self.db.execute("""
             SELECT id,started_at,ended_at,duration_s,score,score_source,cause,result_image_path
-            FROM attempts WHERE mode='ranked' AND status='complete' AND score_verified=0
+            FROM attempts a WHERE mode='ranked' AND status='complete' AND score_verified=0
+              AND NOT EXISTS (SELECT 1 FROM events e WHERE e.attempt_id=a.id
+                              AND e.kind='score_review_excluded_missing_screenshot')
             ORDER BY ended_at DESC,id DESC
         """)]
         fallback_ids=[]
@@ -180,6 +183,21 @@ class AttemptStore:
                     row["result_image_path"]=str(path.resolve())
                     row["image_source"]=f"nearby observation ({state}; may not show result card)"
         return rows
+
+    def exclude_missing_score_screenshots(self):
+        """Permanently remove screenshotless pending entries from score review.
+
+        Attempt history and unverified score values are retained. The audit
+        event records why these rows no longer appear in the review queue.
+        """
+        missing=[row for row in self.unverified_score_queue() if row.get('image_source')=='missing']
+        now=time.time()
+        self.db.executemany("INSERT INTO events(attempt_id,timestamp,kind,detail) VALUES(?,?,?,?)",
+                            [(int(row['id']),now,'score_review_excluded_missing_screenshot',
+                              json.dumps({'reason':'no retained result screenshot or nearby observation image',
+                                          'unverified_score':row.get('score')})) for row in missing])
+        self.db.commit()
+        return len(missing)
 
     def verify_score_manual(self,attempt_id:int,score:int):
         """Store a user-confirmed Ranked score and retain an audit event."""
@@ -263,11 +281,21 @@ class AttemptStore:
     def stats(self, mode: str = "ranked") -> dict:
         r=self.db.execute("SELECT COUNT(*) attempts,COALESCE(MAX(CASE WHEN score_verified=1 THEN score END),0) best,COALESCE(AVG(CASE WHEN score_verified=1 THEN score END),0) avg,COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) total_score,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN score ELSE 0 END),0) unverified_score_total,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN 1 ELSE 0 END),0) unverified_score_count,COALESCE(SUM(CASE WHEN score IS NULL THEN 1 ELSE 0 END),0) missing_score_count,COALESCE(MAX(duration_s),0) best_duration,COALESCE(SUM(green_orbs),0) green,COALESCE(SUM(blue_orbs),0) blue,COALESCE(SUM(collisions),0) collisions,COALESCE(SUM(successful_passages),0) passages FROM attempts WHERE status='complete' AND mode=?",(mode,)).fetchone()
         last=self.db.execute("SELECT score,duration_s FROM attempts WHERE status='complete' AND mode=? AND score_verified=1 ORDER BY id DESC LIMIT 1",(mode,)).fetchone()
+        reviewable=self.db.execute("""
+            SELECT COUNT(*) FROM attempts a WHERE a.status='complete' AND a.mode=? AND a.score_verified=0
+              AND NOT EXISTS (SELECT 1 FROM events e WHERE e.attempt_id=a.id
+                              AND e.kind='score_review_excluded_missing_screenshot')
+        """,(mode,)).fetchone()[0]
+        excluded=self.db.execute("""
+            SELECT COUNT(DISTINCT a.id) FROM attempts a JOIN events e ON e.attempt_id=a.id
+            WHERE a.status='complete' AND a.mode=? AND a.score_verified=0
+              AND e.kind='score_review_excluded_missing_screenshot'
+        """,(mode,)).fetchone()[0]
         now=time.time(); since=float(self.get_setting("program_started_at",now))
         def period(start):
             x=self.db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=?",(mode,start)).fetchone()
             return {"score":int(x["score"]),"attempts":int(x["n"]),"missing_scores":int(x["missing"])}
-        return {"mode":mode,"attempts":r["attempts"],"best_score":r["best"],"total_score":r["total_score"],"last_24h":period(now-86400),"since_program_start":period(since),"program_started_at":since,"unverified_score_total":r["unverified_score_total"],"unverified_score_count":r["unverified_score_count"],"missing_score_count":r["missing_score_count"],"average_score":round(r["avg"],2),"best_duration":round(r["best_duration"],1),"last_score":last["score"] if last else None,"green_orbs":r["green"],"blue_orbs":r["blue"],"collisions":r["collisions"],"passages":r["passages"]}
+        return {"mode":mode,"attempts":r["attempts"],"best_score":r["best"],"total_score":r["total_score"],"last_24h":period(now-86400),"since_program_start":period(since),"program_started_at":since,"unverified_score_total":r["unverified_score_total"],"unverified_score_count":r["unverified_score_count"],"missing_score_count":r["missing_score_count"],"reviewable_score_count":int(reviewable),"excluded_missing_screenshot_count":int(excluded),"average_score":round(r["avg"],2),"best_duration":round(r["best_duration"],1),"last_score":last["score"] if last else None,"green_orbs":r["green"],"blue_orbs":r["blue"],"collisions":r["collisions"],"passages":r["passages"]}
 
     def close(self):
         self.db.commit(); self.db.close()

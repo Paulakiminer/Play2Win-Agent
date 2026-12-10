@@ -33,6 +33,12 @@ class Dashboard:
         self.config = config
         self.instance_guard = instance_guard
         self.runner = AgentRunner(config)
+        try:
+            excluded=self.runner.store.exclude_missing_score_screenshots()
+            if excluded:
+                self.runner.log("Removed %d screenshotless score entries from review; attempts remain unverified",excluded)
+        except Exception as exc:
+            self.runner.log("Could not exclude screenshotless score entries: %s",exc)
         self.root = tk.Tk()
         self.root.title("Play2Win Autonomous Agent")
         screen_w = self.root.winfo_screenwidth()
@@ -233,7 +239,7 @@ class Dashboard:
         self.stats_labels = {}
         keys = (("attempts", "Completed attempts"), ("total_score", "Verified Ranked total"),
                 ("last_24h", "Ranked verified points — last 24 hours (completed attempts)"), ("since_program_start", "Ranked verified points — since this launch"),
-                ("unverified_score_total", "Legacy points not verified"), ("score_review", "Score entries to review"),
+                ("unverified_score_total", "Legacy points not verified"), ("score_review", "Reviewable / excluded (no screenshot)"),
                 ("best_score", "Highest verified score"), ("average_score", "Average verified score"),
                 ("last_score", "Last verified score"), ("best_duration", "Best survival (s)"),
                 ("passages", "Obstacle passages"), ("green_orbs", "Green orbs collected"),
@@ -455,6 +461,7 @@ class Dashboard:
             self._refresh_score_review_queue()
             return
         try:
+            self._exclude_missing_score_entries()
             self.score_review_items = self.runner.store.unverified_score_queue()
         except Exception as exc:
             messagebox.showerror("Could not load score review queue", str(exc), parent=self.root)
@@ -516,6 +523,7 @@ class Dashboard:
         if getattr(self,"_score_ocr_scan_running",False):
             return
         try:
+            self._exclude_missing_score_entries()
             items=self.runner.store.unverified_score_queue()
             manual_scores=self.runner.store.manually_verified_score_index()
         except Exception as exc:
@@ -627,6 +635,7 @@ class Dashboard:
         if self.score_review_items:
             current_id = self.score_review_items[self.score_review_index]["id"]
         try:
+            self._exclude_missing_score_entries()
             self.score_review_items = self.runner.store.unverified_score_queue()
         except Exception as exc:
             self.score_review_feedback.configure(text=f"Could not refresh the review queue: {exc}")
@@ -637,6 +646,12 @@ class Dashboard:
         else:
             self.score_review_index = 0
         self._show_score_review_item()
+
+    def _exclude_missing_score_entries(self):
+        excluded=self.runner.store.exclude_missing_score_screenshots()
+        if excluded:
+            self.runner.log("Removed %d screenshotless score entries from review; attempts remain unverified",excluded)
+        return excluded
 
     def _show_score_review_item(self):
         win = self.score_review_window
@@ -763,10 +778,10 @@ class Dashboard:
         stats = self.runner.store.stats("ranked")
         self.runner._stats_cache = stats
         self.runner._stats_updated = time.monotonic()
-        pending = stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0)
+        pending = stats.get("reviewable_score_count",stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0))
         self.review_scores_button.configure(text=f"Review unverified scores ({pending})")
         self.stats_labels["score_review"].configure(
-            text=f"{stats.get('unverified_score_count', 0)} unverified, {stats.get('missing_score_count', 0)} missing")
+            text=f"{stats.get('reviewable_score_count',0)} reviewable | {stats.get('excluded_missing_screenshot_count',0)} excluded: no screenshot")
         self.runner._publish({})
 
     # ----------------------------------------------------------------- poll
@@ -804,10 +819,11 @@ class Dashboard:
                     if key in ("last_24h", "since_program_start") and isinstance(value, dict):
                         value = f"{value['score']:,} pts | {value['attempts']} scored | {value['missing_scores']} unverified/unreadable"
                     if key == "score_review":
-                        value = f"{stats.get('unverified_score_count', 0)} unverified, {stats.get('missing_score_count', 0)} missing"
+                        value = (f"{stats.get('reviewable_score_count',0)} reviewable | "
+                                 f"{stats.get('excluded_missing_screenshot_count',0)} excluded: no screenshot")
                     label.configure(text=str(value if value is not None else "—"))
             if hasattr(self, "review_scores_button"):
-                pending = stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0)
+                pending = stats.get("reviewable_score_count",stats.get("unverified_score_count", 0) + stats.get("missing_score_count", 0))
                 self.review_scores_button.configure(text=f"Review unverified scores ({pending})")
             for key, label in self.metric_labels.items():
                 val = update.get(key)
