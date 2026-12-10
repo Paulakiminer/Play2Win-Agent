@@ -415,7 +415,7 @@ class AgentRunner:
             return
         if self.completed >= int(self.config.get("max_attempts",0)) > 0:
             self.status="Attempt limit reached"; self.stop_event.set(); return
-        # The connected phone's ranked button is centered at normalized y=.76;
+        # The connected Android display's ranked button is centered at normalized y=.76;
         # this scales with the display size read from ADB at connection time.
         self._submit_touch(.50,float(self.config.get("ranked_button_y",.76)))
         self._menu_tapped=True
@@ -441,7 +441,7 @@ class AgentRunner:
         consecutive_errors=0
         try:
             # Startup is intentionally retryable: ADB can be reinitializing, the
-            # phone can be asleep, or Android can still be showing another app.
+            # device can be asleep, or Android can still be showing another app.
             # Never run the controller until Play2Win owns the focused window.
             info=None
             while not self.stop_event.is_set():
@@ -454,8 +454,8 @@ class AgentRunner:
                         timeout=float(self.config.get("foreground_timeout_s",30)))
                     break
                 except Exception as exc:
-                    self.status="Waiting for phone unlock" if "locked" in str(exc).lower() else "Recovering phone startup"
-                    self.log("Phone startup will retry: %s",exc)
+                    self.status="Waiting for device unlock" if "locked" in str(exc).lower() else "Recovering Android device startup"
+                    self.log("Android device startup will retry: %s",exc)
                     self.stop_event.wait(min(3.0,float(self.config.get("startup_retry_s",2))))
             if self.stop_event.is_set():
                 return

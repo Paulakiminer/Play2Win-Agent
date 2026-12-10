@@ -56,8 +56,9 @@ class Dashboard:
         self.score_review_index = 0
         self.status_var = tk.StringVar(value="Stopped")
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
-        self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
+        self.detail_var = tk.StringVar(value="Connect an authorized Android phone or tablet by USB and press Start.")
         self.auto_var = tk.BooleanVar(value=self.runner.auto_restart)
+        self.device_serial_var = tk.StringVar(value=str(config.get("device_serial", "")))
         self.hide_video_preview_var = tk.BooleanVar(value=bool(
             self.runner.store.get_setting("hide_video_preview",config.get("hide_video_preview",True))))
         self.runner.show_video_preview = not self.hide_video_preview_var.get()
@@ -142,6 +143,13 @@ class Dashboard:
                         variable=self.auth_var, command=self._set_authorization).grid(row=5, column=0, sticky="w")
         ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
                         command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=6, column=0, sticky="w", pady=2)
+        target = ttk.LabelFrame(frame, text="Android game device", padding=6)
+        target.grid(row=7, column=0, sticky="ew", pady=3)
+        ttk.Label(target, text="ADB serial (blank = auto-select one device)").grid(row=0, column=0, sticky="w")
+        ttk.Entry(target, textvariable=self.device_serial_var, width=22).grid(row=1, column=0, sticky="ew", padx=(0, 4))
+        ttk.Button(target, text="Apply before Start", command=self._apply_device_selection).grid(row=1, column=1, sticky="ew")
+        ttk.Label(target, text="Use `adb devices -l` if multiple devices are connected.", foreground="#555").grid(row=2, column=0, columnspan=2, sticky="w")
+        target.columnconfigure(0, weight=1)
         labels = ttk.Frame(frame); labels.grid(row=8, column=0, sticky="ew", pady=4)
         ttk.Button(labels, text="Label event", command=self._label_event).pack(side="left", padx=2, expand=True, fill="x")
         ttk.Button(labels, text="Correct detection", command=self._correct_detection).pack(side="left", padx=2, expand=True, fill="x")
@@ -195,7 +203,7 @@ class Dashboard:
             self.feed_hidden_label.grid_remove()
             self.feed.grid(row=1,column=0,sticky="nsew")
         self.image_ref=None
-        self.runner.log("Dashboard live video preview %s; stats and phone capture continue",
+        self.runner.log("Dashboard live video preview %s; stats and Android capture continue",
                         "hidden" if hidden else "shown")
 
     def _build_ai(self, frame):
@@ -227,7 +235,7 @@ class Dashboard:
         ttk.Button(buttons, text="Stop training", command=self._stop_training).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(train, text="Reload policy", command=self._reload_policy).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         ttk.Label(train, textvariable=self.training_var, wraplength=340).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Label(frame, text="Simulator training is not evidence of phone performance; "
+        ttk.Label(frame, text="Simulator training is not evidence of Android-device performance; "
                               "a checkpoint is only promoted when it beats the recorded best evaluation.",
                   wraplength=350, foreground="#555").grid(row=2, column=0, sticky="ew", pady=(4, 0))
 
@@ -258,6 +266,18 @@ class Dashboard:
         self.log_text.pack(fill="both", expand=True)
 
     # --------------------------------------------------------------- actions
+    def _apply_device_selection(self):
+        if self.runner.running:
+            messagebox.showwarning("Stop before changing device", "Stop the current run before changing the Android target.", parent=self.root)
+            return
+        serial = self.device_serial_var.get().strip()
+        self.config["device_serial"] = serial
+        self.runner.config["device_serial"] = serial
+        self.runner.device.config["device_serial"] = serial
+        (ROOT / "config.json").write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+        self.detail_var.set("Android target set to " + (serial if serial else "the only authorized ADB device"))
+        self.runner.log("Android target selection applied: %s", serial or "auto (single connected device)")
+
     def _mode_changed(self, event=None):
         """Apply a mode the user picks, including while the agent is running."""
         mode = MODE_KEYS.get(self.mode_var.get(), "automation")

@@ -1,4 +1,4 @@
-"""ADB connectivity, lifecycle, and touch input for the selected Android phone."""
+"""ADB connectivity, lifecycle, and touch input for the selected Android device."""
 
 from __future__ import annotations
 
@@ -76,14 +76,18 @@ class AndroidDevice:
         return run_checked([self.adb, *args], timeout=timeout)
 
     def connect(self) -> DeviceInfo:
-        self.serial = check_device(self.adb)
+        self.serial = check_device(self.adb, self.config.get("device_serial", ""))
         model = self.command("shell", "getprop", "ro.product.model")
         size = self.command("shell", "wm", "size")
         density = self.command("shell", "wm", "density")
-        m_size = re.search(r"(\d+)x(\d+)", size)
-        m_density = re.search(r"(\d+)", density)
+        m_size = re.search(r"Override size:\s*(\d+)x(\d+)", size, re.IGNORECASE) or re.search(
+            r"(?:Physical size:\s*)?(\d+)x(\d+)", size, re.IGNORECASE
+        )
+        m_density = re.search(r"Override density:\s*(\d+)", density, re.IGNORECASE) or re.search(
+            r"(?:Physical density:\s*)?(\d+)", density, re.IGNORECASE
+        )
         if not m_size:
-            raise RuntimeError(f"Could not read the phone display size: {size}")
+            raise RuntimeError(f"Could not read the Android display size: {size}")
         self.info = DeviceInfo(self.serial, model, (int(m_size[1]), int(m_size[2])), int(m_density[1]) if m_density else 0)
         self.log(f"Connected {model} ({self.serial}), {self.info.resolution[0]}x{self.info.resolution[1]}")
         return self.info
@@ -168,7 +172,7 @@ class AndroidDevice:
         package = self.config["package_name"]
         self.wake_display()
         if self.is_locked():
-            raise DeviceLockedError("Phone is locked; unlock the Redmi Note 9 Pro to continue")
+            raise DeviceLockedError("Android device is locked; unlock it to continue")
         if force_restart:
             self.force_stop()
             deadline = time.monotonic() + 10
@@ -181,7 +185,7 @@ class AndroidDevice:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.is_locked():
-                raise DeviceLockedError("Phone became locked while opening the game")
+                raise DeviceLockedError("Android device became locked while opening the game")
             if self.foreground_package() == package:
                 return
             time.sleep(.25)
@@ -198,7 +202,7 @@ class AndroidDevice:
             return False
 
     def screenshot(self) -> bytes:
-        command = [self.adb, "-s", self.serial or check_device(self.adb), "exec-out", "screencap", "-p"]
+        command = [self.adb, "-s", self.serial or check_device(self.adb, self.config.get("device_serial", "")), "exec-out", "screencap", "-p"]
         proc = subprocess.run(command, capture_output=True, timeout=5)
         if proc.returncode or not proc.stdout.startswith(b"\x89PNG"):
             raise RuntimeError(f"ADB screenshot failed: {proc.stderr.decode(errors='replace')}")

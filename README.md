@@ -2,7 +2,7 @@
 
 One application, two preserved systems:
 
-1. **Automation** — ADB control of the Redmi Note 9 Pro, scrcpy screen capture, OpenCV perception, a physics/risk controller, attempt lifecycle, score audit and SQLite history.
+1. **Automation** — ADB control of an Android phone or tablet from a Windows computer, scrcpy screen capture, OpenCV perception, a physics/risk controller, attempt lifecycle, score audit and SQLite history.
 2. **AI** — a calibrated Gymnasium simulator, PPO / Recurrent PPO / DQN training, checkpoint evaluation and promotion, plus a real-device Gymnasium bridge that collects on-policy rollouts through the *same* perception and action layer as automation.
 
 The dashboard can run either, and reports which one is actually in control.
@@ -34,7 +34,7 @@ cd Play2Win-Agent
 adb devices -l
 ```
 
-The device is identified through ADB at runtime; no particular phone serial or screen resolution is assumed. The app searches its local `tools/` folder before PATH. AI policy mode needs a trained checkpoint file, which is not included in the clean source checkout; there is no dummy checkpoint.
+The controller runs on Windows; the Android phone or tablet is the game device attached over USB. ADB reads the selected device model and active display size at connection time; taps are scaled to that display. If multiple devices are attached, choose the tablet's serial in the dashboard's **Android game device** field (shown by `adb devices -l`) and press **Apply before Start**. The app searches its local `tools/` folder before PATH. AI policy mode needs a trained checkpoint file, which is not included in the clean source checkout; there is no dummy checkpoint.
 
 ## The three run commands
 
@@ -79,7 +79,7 @@ When OCR identifies the exact **No Active Contest** notice, the runner taps its 
 
 Three tabs:
 
-- **Control** — live phone feed, ADB device, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency. The preview starts hidden. **Hide live video preview (keep stats)** removes the dashboard video widget and stops sending preview frames to Tk; phone capture, automation and dashboard statistics continue. Uncheck it to show the preview again.
+- **Control** — live Android feed, selected ADB device and resolution, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency. The preview starts hidden. **Hide live video preview (keep stats)** removes the dashboard video widget and stops sending preview frames to Tk; Android capture, automation and dashboard statistics continue. Uncheck it to show the preview again.
 - **AI & training** — active policy and checkpoint, real-device transition count, best algorithm, simulator training steps, gradient updates, best evaluation passages/reward, promotion timestamp, and Start / Stop training plus Reload policy.
 - **History** — verified score audit, attempts, best/average score, orbs, collisions, and the live log. Attempts with no retained score screenshot are excluded from manual review and review counts; their score remains unverified and is never added to verified totals.
 
@@ -125,7 +125,7 @@ Live device runs:
 - **Still not transfer-ready**: gaps and distance are missing on a large share of frames, and the policy was trained in a simulator where a gate is always present. The AI still has not scored on the phone.
 - **Real-device training**: `--mode online-train --timesteps 128` completed 128 real transitions and 5 Recurrent PPO gradient updates in 57 s, writing `rl_transitions_live`.
 - **Capture**: real 442x982 frames of the 1080x2400 phone; 8–25 FPS while torch training ran on the same CPU.
-- **Perception on the live phone**: `menu`, `countdown`, `playing`, `revive`, `failed_prompt`, `game_over`, `popup` all observed, with player, gap, shields and orbs detected on captured gameplay frames.
+- **Perception on the live Redmi phone**: `menu`, `countdown`, `playing`, `revive`, `failed_prompt`, `game_over`, `popup` all observed, with player, gap, shields and orbs detected on captured gameplay frames.
 
 ## Limitations
 
@@ -136,3 +136,4 @@ Live device runs:
 - **Score CNN is trained**: 100 verified digit crops from 64 attempts. Collection is now idempotent - the old code appended on every run, so the "92 samples" were really 22 attempts with 46 duplicates. Grouped 5-fold cross-validation by attempt gives **97.0% digit accuracy** (97/100) and **96.9% full-score accuracy** (62/64). Digits 0, 1, 2, 3, 5, 6 and 8 are at 100%; the only errors are on digits 4, 7 and 9, which have a single sample each (7 misread as 1, 9 as 8). Reproduce with `python -m play2win.score_ocr collect`, `train`, and `cv`. Score readings on the result screen still use exact-glyph matching plus three-frame consensus; genuinely ambiguous 1/7 digits are rejected rather than guessed.
 - **No unit-test suite was added.** Verification was live: device capture, perception, controller, restart/recovery, training, promotion, policy loading and real-device rollouts. Components that need game-state luck (ads, network errors) were exercised only as they appeared.
 - The simulator is calibrated from recorded play but is **not** the game; simulator results are explicitly not phone evidence.
+- Tablet targeting uses ADB-reported display geometry and normalized touch coordinates, but gameplay has only been verified on the Redmi Note 9 Pro. Tablet-specific game layout and perception have not been tested without a connected tablet.

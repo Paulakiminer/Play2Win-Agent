@@ -23,11 +23,13 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 The generated `config.json`, downloaded tools, attempt database, logs, screenshots and checkpoints stay local and are intentionally not uploaded to GitHub. Missing writable folders are recreated automatically at startup.
 
-## 3. Connect the phone
+## 3. Connect the Android game device
 
-Unlock the Redmi, connect USB, enable USB debugging, and accept the debugging prompt shown on the phone. Check that `adb devices -l` lists it with status `device`. Start-Play2Win opens the dashboard; press **Start** after the connection is authorized.
+Unlock the Android tablet, connect it to the Windows computer by USB, enable USB debugging, and accept the debugging prompt on the tablet. Install Play2Win on the tablet first. Check that `adb devices -l` lists it with status `device`. The controller reads the tablet's model and display size from Android and scales touch coordinates to that display.
 
-If the phone is unavailable, the dashboard and simulator tools still open, but real phone capture and control cannot run. AI gameplay also needs a real policy checkpoint; a fresh source checkout does not contain a fabricated model. Automation mode does not need a model.
+Start-Play2Win opens the dashboard. If only one Android device is authorized, leave **ADB serial** blank. If multiple devices are attached, copy the tablet's serial from `adb devices -l` into the dashboard's **Android game device** field and press **Apply before Start**. Then press **Start**.
+
+The Python controller and dashboard run on Windows; the tablet is the game device. They do not run directly on Android. Tablet game layouts have not been tested on this project; the game must be installed and support its own tablet display layout. AI gameplay also needs a real policy checkpoint; a fresh source checkout does not contain a fabricated model. Automation mode does not need a model.
 
 ## Commands
 
@@ -47,6 +49,6 @@ Run from the repository folder:
 
 - Run `Set-ExecutionPolicy -Scope Process Bypass` only for the current PowerShell window if script policy blocks setup.
 - Run ` .\.venv\Scripts\python.exe -m pip install -r requirements.txt` to repair missing Python packages.
-- Run `adb devices -l`; `unauthorized` means accept the prompt on the unlocked phone. `offline` means reconnect USB and retry.
+- Run `adb devices -l`; `unauthorized` means accept the prompt on the unlocked tablet. `offline` means reconnect USB and retry.
 - If ADB setup asks for Google SDK terms, type `YES` only if you accept those terms. If you decline, install Platform-Tools yourself, add it to PATH, and rerun setup.
 - Check `logs\play2win.log` for app, capture, and recovery errors.

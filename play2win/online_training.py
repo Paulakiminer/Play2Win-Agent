@@ -38,13 +38,15 @@ def run(config=None,total_timesteps=8192,resume=None,algorithm='recurrent_ppo'):
             model=RecurrentPPO.load(resume,env=env,device='cpu')
     else:
         model=_build(algorithm,env,cfg)
-    version=time.strftime(f'{algorithm}_phone_%Y%m%d_%H%M%S'); out=CHECKPOINTS/version; out.mkdir(parents=True,exist_ok=True)
+    version=time.strftime(f'{algorithm}_device_%Y%m%d_%H%M%S'); out=CHECKPOINTS/version; out.mkdir(parents=True,exist_ok=True)
     callback=CheckpointCallback(save_freq=max(128,int(cfg.get('rl_checkpoint_steps',1024))),save_path=str(out),name_prefix='rollout')
     start=time.perf_counter(); start_steps=int(model.num_timesteps)
     try:
         model.learn(total_timesteps=int(total_timesteps),callback=callback,reset_num_timesteps=resume is None,progress_bar=False)
         model.save(str(out/'candidate_model'))
-        metadata={'environment':'Redmi Note 9 Pro real game','mode':'ranked','algorithm':algorithm,
+        metadata={'environment':'Android real game','device_serial':cfg.get('device_serial') or 'auto-selected',
+                  'device_model':bridge.device.info.model if bridge.device.info else 'not reported',
+                  'mode':'ranked','algorithm':algorithm,
                   'version':version,'base_checkpoint':resume,'timesteps_trained':int(model.num_timesteps)-start_steps,
                   'total_timesteps':int(model.num_timesteps),'gradient_updates':int(model._n_updates),
                   'elapsed_s':time.perf_counter()-start,'candidate':str(out/'candidate_model'),

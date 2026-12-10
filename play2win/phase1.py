@@ -53,7 +53,7 @@ def run_checked(args: list[str], timeout: float = 15) -> str:
     return result.stdout.strip()
 
 
-def check_device(adb: str) -> str:
+def check_device(adb: str, preferred_serial: str = "") -> str:
     devices = run_checked([adb, "devices", "-l"])
     online = [
         parts[0]
@@ -61,18 +61,30 @@ def check_device(adb: str) -> str:
         if len(parts := line.split()) >= 2 and parts[1] == "device"
     ]
     if not online:
-        raise RuntimeError("No authorized Android device found. Connect the phone and accept its USB debugging prompt.")
+        raise RuntimeError("No authorized Android device found. Connect and unlock the phone or tablet, then accept its USB debugging prompt.")
+    preferred_serial = (preferred_serial or "").strip()
+    if preferred_serial:
+        if preferred_serial not in online:
+            raise RuntimeError(
+                f"Configured Android device {preferred_serial!r} is not authorized. "
+                f"Authorized devices: {', '.join(online)}"
+            )
+        return preferred_serial
     if len(online) > 1:
-        raise RuntimeError(f"More than one Android device is connected: {', '.join(online)}. Select one in config.json/ADB.")
+        raise RuntimeError(
+            f"More than one Android device is connected: {', '.join(online)}. "
+            "Set device_serial in config.json or in the dashboard's Android game device field."
+        )
     return online[0]
 
 
-def launch_game(adb: str, package: str) -> None:
-    activity = run_checked([adb, "shell", "cmd", "package", "resolve-activity", "--brief", package])
+def launch_game(adb: str, package: str, serial: str = "") -> None:
+    target = [adb, "-s", serial] if serial else [adb]
+    activity = run_checked([*target, "shell", "cmd", "package", "resolve-activity", "--brief", package])
     component = next((line.strip() for line in activity.splitlines() if line.strip().startswith(package + "/")), None)
     if not component:
         raise RuntimeError(f"Could not resolve a launch activity for {package}: {activity}")
-    run_checked([adb, "shell", "am", "start", "-n", component])
+    run_checked([*target, "shell", "am", "start", "-n", component])
 
 
 def window_handle(title: str) -> int | None:
@@ -135,7 +147,7 @@ def window_client_rect(title: str) -> dict | None:
 
 
 def run() -> int:
-    parser = argparse.ArgumentParser(description="Show the Play2Win phone screen in a live desktop feed.")
+    parser = argparse.ArgumentParser(description="Show an Android phone or tablet screen in a live Windows desktop feed.")
     parser.add_argument("--no-launch", action="store_true", help="Do not launch/re-focus the game before connecting.")
     args = parser.parse_args()
     config = load_config()
@@ -144,12 +156,12 @@ def run() -> int:
 
     print(f"ADB: {run_checked([adb, 'version']).splitlines()[0]}")
     print(f"scrcpy: {run_checked([scrcpy, '--version']).splitlines()[0]}")
-    serial = check_device(adb)
+    serial = check_device(adb, config.get("device_serial", ""))
     print(f"Connected device: {serial}")
-    size = run_checked([adb, "shell", "wm", "size"])
+    size = run_checked([adb, "-s", serial, "shell", "wm", "size"])
     print(f"Device display: {size}")
     if not args.no_launch:
-        launch_game(adb, config["package_name"])
+        launch_game(adb, config["package_name"], serial)
         print("Game launch activity started.")
 
     title = config["scrcpy_window_title"]
@@ -159,6 +171,8 @@ def run() -> int:
         "--max-fps", str(config["max_fps"]),
         "--no-audio", "--stay-awake",
     ]
+    if serial:
+        mirror_args += ["--serial", serial]
     mirror = subprocess.Popen(mirror_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print("Starting live feed. Press Q or Esc in the feed window to stop.")
 
