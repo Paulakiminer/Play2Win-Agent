@@ -52,7 +52,7 @@ class Dashboard:
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
         self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
         self.auto_var = tk.BooleanVar(value=self.runner.auto_restart)
-        self.debug_var = tk.BooleanVar(value=self.runner.debug)
+        self.hide_annotations_var = tk.BooleanVar(value=not self.runner.debug)
         self.auth_var = tk.BooleanVar(value=bool(config.get("ranked_automation_permitted", False)))
         self.max_attempts = tk.IntVar(value=int(config.get("max_attempts", 0)))
         self.delay = tk.DoubleVar(value=float(config.get("attempt_delay_s", 1.5)))
@@ -81,7 +81,13 @@ class Dashboard:
         right.grid(row=0, column=1, sticky="nsew")
         left.rowconfigure(1, weight=1)
         left.columnconfigure(0, weight=1)
-        ttk.Label(left, text="Play2Win live feed", font=("Segoe UI", 14, "bold")).grid(row=0, column=0, sticky="w", pady=(0, 8))
+        feed_header=ttk.Frame(left)
+        feed_header.grid(row=0,column=0,sticky="ew",pady=(0,8))
+        feed_header.columnconfigure(0,weight=1)
+        ttk.Label(feed_header,text="Play2Win live feed",font=("Segoe UI",14,"bold")).grid(row=0,column=0,sticky="w")
+        ttk.Checkbutton(feed_header,text="Hide video annotations (keep stats)",
+                        variable=self.hide_annotations_var,
+                        command=self._toggle_video_annotations).grid(row=0,column=1,sticky="e",padx=(8,0))
         self.feed = ttk.Label(left, text="Feed will appear after Start", anchor="center",
                               background="#090d18", foreground="#eaf4ff")
         self.feed.grid(row=1, column=0, sticky="nsew")
@@ -121,8 +127,6 @@ class Dashboard:
                         variable=self.auth_var, command=self._set_authorization).grid(row=5, column=0, sticky="w")
         ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
                         command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=6, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(frame, text="Show debug overlays", variable=self.debug_var,
-                        command=lambda: setattr(self.runner, "debug", self.debug_var.get())).grid(row=7, column=0, sticky="w", pady=2)
         labels = ttk.Frame(frame); labels.grid(row=8, column=0, sticky="ew", pady=4)
         ttk.Button(labels, text="Label event", command=self._label_event).pack(side="left", padx=2, expand=True, fill="x")
         ttk.Button(labels, text="Correct detection", command=self._correct_detection).pack(side="left", padx=2, expand=True, fill="x")
@@ -156,6 +160,15 @@ class Dashboard:
             value = ttk.Label(metrics, text="—", wraplength=200)
             value.grid(row=i, column=1, sticky="e", padx=(8, 0))
             self.metric_labels[key] = value
+
+    def _toggle_video_annotations(self):
+        """Hide/show local detection drawings without changing phone HUD or stats."""
+        show_annotations=not self.hide_annotations_var.get()
+        self.runner.debug=show_annotations
+        self.runner.config["debug_overlay"]=show_annotations
+        self.config["debug_overlay"]=show_annotations
+        self.runner.log("Video detection annotations %s; dashboard stats remain visible",
+                        "shown" if show_annotations else "hidden")
 
     def _build_ai(self, frame):
         frame.columnconfigure(0, weight=1)

@@ -2,10 +2,9 @@
 
 ## One-time setup
 
-1. Copy the safe starter settings: `Copy-Item config.example.json config.json`. The sample keeps auto-start and computer shutdown off; enable settings intentionally in `config.json`.
-2. Connect and unlock your Android phone. Accept its USB debugging prompt.
-3. Open PowerShell in the project folder (the folder containing `config.json` and `.venv`).
-4. Check the connection:
+1. Connect and unlock the Redmi Note 9 Pro. Accept its USB debugging prompt.
+2. Open PowerShell in the project folder (the folder containing `config.json` and `.venv`).
+3. Check the connection:
 
    ```powershell
    adb devices -l
@@ -13,7 +12,7 @@
 
    The phone must show status `device`.
 
-5. Start the dashboard:
+4. Start the dashboard:
 
    ```powershell
    .\.venv\Scripts\python.exe -m play2win.main --mode dashboard
@@ -47,6 +46,7 @@ AI mode requires a loadable policy checkpoint. Simulator training is not real-ph
 
 - **Mode** selects heuristic Automation or the loaded AI policy. The banner and active-policy field identify the selected controller.
 - **Start**, **Pause / Resume**, and **Stop** control the runner.
+- **Hide video annotations (keep stats)** turns off the local detection drawings over the mirrored feed. Dashboard metrics stay visible and the phone game's own HUD is unchanged.
 - **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to save the settings and update a run that is already active.
 - **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
 - Ranked score history labels distinguish verified points for the last 24 hours, verified points since this application launch, and unreadable or unverified scores.

@@ -34,7 +34,7 @@ py -3.13 -m venv .venv
 adb devices -l
 ```
 
-The phone is detected through ADB at runtime; the application reads the connected device and capture resolution instead of assuming a model. Copy `config.example.json` to `config.json`, then set `adb_path` / `scrcpy_path` if the tools are not on `PATH`.
+The device is detected through ADB (currently a Redmi Note 9 Pro, `aace1ffd`, 1080x2400). Set `adb_path` / `scrcpy_path` in `config.json` if they are not on `PATH`.
 
 ## The three run commands
 
@@ -79,7 +79,7 @@ When OCR identifies the exact **No Active Contest** notice, the runner taps its 
 
 Three tabs:
 
-- **Control** — live phone feed, ADB device, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency.
+- **Control** — live phone feed, ADB device, game state, mode, authorization, START / PAUSE / STOP, attempt limits, player/velocity/shields/score/risk/current action, attempt time, passages, FPS and processing latency. **Hide video annotations (keep stats)** disables the optional detection drawings over the mirrored feed; the game HUD and dashboard statistics remain visible.
 - **AI & training** — active policy and checkpoint, real-device transition count, best algorithm, simulator training steps, gradient updates, best evaluation passages/reward, promotion timestamp, and Start / Stop training plus Reload policy.
 - **History** — verified score audit, attempts, best/average score, orbs, collisions, and the live log.
 
