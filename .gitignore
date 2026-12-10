@@ -6,8 +6,30 @@ config.json
 
 # Runtime data, captures, checkpoints and logs
 data/
+!data/
+!data/results/
+!data/observation_images/
+!data/score_ocr/
+!data/reports/
+!data/exports/
+!data/.gitkeep
+!data/results/.gitkeep
+!data/observation_images/.gitkeep
+!data/score_ocr/.gitkeep
+!data/reports/.gitkeep
+!data/exports/.gitkeep
 checkpoints/
+!checkpoints/
+!checkpoints/gameplay/
+!checkpoints/gameplay/active/
+!checkpoints/ocr/
+!checkpoints/.gitkeep
+!checkpoints/gameplay/.gitkeep
+!checkpoints/gameplay/active/.gitkeep
+!checkpoints/ocr/.gitkeep
 logs/
+!logs/
+!logs/.gitkeep
 current_screen.png
 ocr.txt
 *.sqlite

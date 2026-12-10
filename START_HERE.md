@@ -1,61 +1,47 @@
-# Start Play2Win
+# Start Play2Win on a fresh Windows computer
 
-## One-time setup
+## 1. Install the two phone tools
 
-1. Connect and unlock the Redmi Note 9 Pro. Accept its USB debugging prompt.
-2. Open PowerShell in the project folder (the folder containing `config.json` and `.venv`).
-3. Check the connection:
+Install Android Platform Tools (for `adb`) and [scrcpy](https://github.com/Genymobile/scrcpy), then add their `platform-tools` and scrcpy folders to Windows `PATH`. Install 64-bit Python 3.13 with the Python Launcher. Restart PowerShell after updating PATH.
 
-   ```powershell
-   adb devices -l
-   ```
+## 2. Download and set up
 
-   The phone must show status `device`.
+Clone the private repository, then open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment.
 
-4. Start the dashboard:
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m play2win.main --mode dashboard
-   ```
-
-The dashboard opens Play2Win and its scrcpy live feed. To install dependencies on a fresh setup:
+You can also run the setup explicitly in PowerShell:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Set-ExecutionPolicy -Scope Process Bypass
+.\setup.ps1
+.\Start-Play2Win.bat
 ```
 
-## Available commands
+The generated `config.json`, attempt database, logs, screenshots and checkpoints stay local and are intentionally not uploaded to GitHub. Missing writable folders are recreated automatically at startup.
 
-Run these from the project folder:
+## 3. Connect the phone
+
+Unlock the Redmi, connect USB, enable USB debugging, and accept the debugging prompt shown on the phone. Check that `adb devices -l` lists it with status `device`. Start-Play2Win opens the dashboard; press **Start** after the connection is authorized.
+
+If the phone is unavailable, the dashboard and simulator tools still open, but real phone capture and control cannot run. AI gameplay also needs a real policy checkpoint; a fresh source checkout does not contain a fabricated model. Automation mode does not need a model.
+
+## Commands
+
+Run from the repository folder:
 
 | Purpose | Command |
 | --- | --- |
-| Dashboard, current configured mode | `.\.venv\Scripts\python.exe -m play2win.main --mode dashboard` |
+| Integrated dashboard | `Start-Play2Win.bat` |
 | Automation mode | `.\.venv\Scripts\python.exe -m play2win.main --mode automation` |
-| Learned AI policy mode | `.\.venv\Scripts\python.exe -m play2win.main --mode ai` |
+| Learned AI mode (requires checkpoint) | `.\.venv\Scripts\python.exe -m play2win.main --mode ai` |
 | Recurrent PPO simulator training | `.\.venv\Scripts\python.exe -m play2win.main --mode train --algorithm recurrent_ppo --timesteps 16384` |
-| Benchmark PPO algorithms | `.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384` |
-| Real-device on-policy training | `.\.venv\Scripts\python.exe -m play2win.main --mode online-train --timesteps 2048` |
+| PPO / Recurrent PPO / DQN benchmark | `.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384` |
+| Real-device online training | `.\.venv\Scripts\python.exe -m play2win.main --mode online-train --timesteps 2048` |
 | Original Phase 1 live feed | `.\.venv\Scripts\python.exe -m play2win.phase1` |
 
-AI mode requires a loadable policy checkpoint. Simulator training is not real-phone training. Online training requires a working authorized environment and records real device transitions; it must not be reported as running unless gradient updates are logged.
+## If startup fails
 
-## Dashboard controls
-
-- **Mode** selects heuristic Automation or the loaded AI policy. The banner and active-policy field identify the selected controller.
-- **Start**, **Pause / Resume**, and **Stop** control the runner.
-- The live preview starts hidden. **Hide live video preview (keep stats)** removes the dashboard video widget and stops preview-frame updates. Phone capture, automation, and dashboard metrics continue; uncheck it to show the preview. The separate scrcpy capture source stays running.
-- **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to save the settings and update a run that is already active.
-- **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
-- Ranked score history labels distinguish verified points for the last 24 hours, verified points since this application launch, and unreadable or unverified scores.
-- Completed attempts without a retained screenshot are removed from the review queue and shown in the excluded count. Their records remain unverified and do not affect verified score totals.
-
-## Troubleshooting
-
-- If ADB reports `unauthorized` or `offline`, unlock the phone, accept the prompt, or reconnect USB.
-- Keep **Play2Win Live Feed** visible. The agent refuses frames when another window obscures the feed rather than processing unrelated desktop content.
-- A confirmed **No Active Contest** notice is dismissed through the detected OK button. If low-resolution capture misses that button, the agent uses the known centered OK-button position and records the recovery tap. Unknown dialogs remain untouched.
-- Check `logs\play2win.log` for device, popup, capture, and recovery errors.
-
+- Run `Set-ExecutionPolicy -Scope Process Bypass` only for the current PowerShell window if script policy blocks setup.
+- Run ` .\.venv\Scripts\python.exe -m pip install -r requirements.txt` to repair missing Python packages.
+- Run `adb devices -l`; `unauthorized` means accept the prompt on the unlocked phone. `offline` means reconnect USB and retry.
+- If `adb` or `scrcpy` is not found, add their install folders to PATH and reopen the launcher.
+- Check `logs\play2win.log` for app, capture, and recovery errors.
