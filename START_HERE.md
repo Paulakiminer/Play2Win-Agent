@@ -1,12 +1,12 @@
 # Start Play2Win on a fresh Windows computer
 
-## 1. Install the two phone tools
+## 1. Install Python
 
-Install Android Platform Tools (for `adb`) and [scrcpy](https://github.com/Genymobile/scrcpy), then add their `platform-tools` and scrcpy folders to Windows `PATH`. Install 64-bit Python 3.13 with the Python Launcher. Restart PowerShell after updating PATH.
+Install 64-bit Python 3.13 with the Python Launcher. The setup script obtains the official Windows scrcpy package and, if ADB is not already on PATH, asks before downloading Google's Platform-Tools package. The app uses those local tool files automatically; no PATH edits are needed.
 
 ## 2. Download and set up
 
-Because this repository is private, the owner must first add your GitHub account under **Settings → Collaborators**. Then clone it and open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment.
+Because this repository is private, the owner must first add your GitHub account under **Settings → Collaborators**. Then clone it and open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, provisions scrcpy/ADB as needed, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment and local tool files.
 
 ```powershell
 git clone https://github.com/Paulakiminer/Play2Win-Agent.git
@@ -21,7 +21,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\Start-Play2Win.bat
 ```
 
-The generated `config.json`, attempt database, logs, screenshots and checkpoints stay local and are intentionally not uploaded to GitHub. Missing writable folders are recreated automatically at startup.
+The generated `config.json`, downloaded tools, attempt database, logs, screenshots and checkpoints stay local and are intentionally not uploaded to GitHub. Missing writable folders are recreated automatically at startup.
 
 ## 3. Connect the phone
 
@@ -48,5 +48,5 @@ Run from the repository folder:
 - Run `Set-ExecutionPolicy -Scope Process Bypass` only for the current PowerShell window if script policy blocks setup.
 - Run ` .\.venv\Scripts\python.exe -m pip install -r requirements.txt` to repair missing Python packages.
 - Run `adb devices -l`; `unauthorized` means accept the prompt on the unlocked phone. `offline` means reconnect USB and retry.
-- If `adb` or `scrcpy` is not found, add their install folders to PATH and reopen the launcher.
+- If ADB setup asks for Google SDK terms, type `YES` only if you accept those terms. If you decline, install Platform-Tools yourself, add it to PATH, and rerun setup.
 - Check `logs\play2win.log` for app, capture, and recovery errors.

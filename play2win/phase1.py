@@ -25,7 +25,14 @@ def resolve_tool(name: str, configured: str = "") -> str:
     """Find a working executable, skipping stale/non-executable PATH entries."""
     candidates: list[Path] = []
     if configured:
-        candidates.append(Path(configured))
+        candidate = Path(configured)
+        candidates.append(candidate if candidate.is_absolute() else ROOT / candidate)
+    bundled = {
+        "adb": ROOT / "tools" / "platform-tools" / "adb.exe",
+        "scrcpy": ROOT / "tools" / "scrcpy" / "scrcpy.exe",
+    }.get(name.lower())
+    if bundled:
+        candidates.append(bundled)
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         if entry:
             candidates.append(Path(entry) / (name + ".exe"))

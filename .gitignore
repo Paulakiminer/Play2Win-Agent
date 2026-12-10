@@ -30,6 +30,9 @@ checkpoints/
 logs/
 !logs/
 !logs/.gitkeep
+tools/*
+!tools/
+!tools/README.md
 current_screen.png
 ocr.txt
 *.sqlite

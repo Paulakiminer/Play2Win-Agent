@@ -25,7 +25,7 @@ The dashboard can run either, and reports which one is actually in control.
 
 ## Setup
 
-Windows, Python 3.13, Android Platform Tools (`adb`), `scrcpy`, USB debugging. See [START_HERE.md](START_HERE.md) for a fresh-clone walkthrough. Run `Start-Play2Win.bat`: it bootstraps the Python environment on first launch, creates `config.json` from the tracked example if needed, and creates the app's writable folders. Local config, databases, screenshots, logs and checkpoints remain outside Git.
+Windows and Python 3.13. See [START_HERE.md](START_HERE.md) for a fresh-clone walkthrough. Run `Start-Play2Win.bat`: first launch installs the Python dependencies, downloads official scrcpy into `tools/`, obtains Android Platform-Tools if ADB is unavailable (after the user accepts Google's SDK terms), creates `config.json` from the tracked example if needed, and creates writable runtime folders. Local config, downloaded tools, databases, screenshots, logs and checkpoints remain outside Git.
 
 ```powershell
 git clone https://github.com/Paulakiminer/Play2Win-Agent.git
@@ -34,7 +34,7 @@ cd Play2Win-Agent
 adb devices -l
 ```
 
-The device is identified through ADB at runtime; no particular phone serial or screen resolution is assumed. Set `adb_path` / `scrcpy_path` in the generated `config.json` only if the tools are not on `PATH`. AI policy mode needs a trained checkpoint file, which is not included in the clean source checkout; there is no dummy checkpoint.
+The device is identified through ADB at runtime; no particular phone serial or screen resolution is assumed. The app searches its local `tools/` folder before PATH. AI policy mode needs a trained checkpoint file, which is not included in the clean source checkout; there is no dummy checkpoint.
 
 ## The three run commands
 
