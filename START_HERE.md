@@ -6,7 +6,12 @@ Install Android Platform Tools (for `adb`) and [scrcpy](https://github.com/Genym
 
 ## 2. Download and set up
 
-Clone the private repository, then open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment.
+Because this repository is private, the owner must first add your GitHub account under **Settings → Collaborators**. Then clone it and open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment.
+
+```powershell
+git clone https://github.com/Paulakiminer/Play2Win-Agent.git
+cd Play2Win-Agent
+```
 
 You can also run the setup explicitly in PowerShell:
 
