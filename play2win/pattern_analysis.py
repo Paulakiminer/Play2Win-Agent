@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import time
 from pathlib import Path
 from statistics import mean
 
@@ -14,7 +15,7 @@ GATE_JUMP_PX = 100.0
 GEOMETRY_TOLERANCE = .025
 
 
-def _sequences(db: sqlite3.Connection) -> dict[int, tuple[int, list[tuple[float, float]]]]:
+def _sequences(db: sqlite3.Connection,cutoff:float|None=None) -> dict[int, tuple[int, list[tuple[float, float]]]]:
     """Rebuild each attempt's gate sequence from the full-rate observation stream."""
     result: dict[int, tuple[int, list[tuple[float, float]]]] = {}
     current = None
@@ -26,9 +27,10 @@ def _sequences(db: sqlite3.Connection) -> dict[int, tuple[int, list[tuple[float,
         SELECT o.attempt_id, a.score, o.obstacle_x, o.gap_top, o.gap_bottom
         FROM observations AS o JOIN attempts AS a ON a.id=o.attempt_id
         WHERE a.mode='ranked' AND a.status='complete' AND a.score_verified=1
+          AND (? IS NULL OR a.started_at>=?)
           AND o.state='playing' AND o.obstacle_x IS NOT NULL
         ORDER BY o.attempt_id, o.ts_capture
-    """)
+    """,(cutoff,cutoff))
     for attempt_id, raw_score, x, top, bottom in rows:
         if attempt_id != current:
             if current is not None:
@@ -59,14 +61,67 @@ def _same_prefix(a, b, count: int) -> bool:
     )
 
 
-def analyze(db_path: Path) -> dict:
+def _risk_calibration(db:sqlite3.Connection,cutoff:float|None)->dict:
+    """Compare geometric danger index with observed near-gate outcomes.
+
+    A frame enters the calibration only when an obstacle passage or shield/death
+    event follows within 1.5 s. This avoids treating uneventful mid-flight frames
+    as successful gate traversals.
+    """
+    where=" AND a.started_at>=?" if cutoff is not None else ""
+    params=(cutoff,) if cutoff is not None else ()
+    frames=db.execute("""
+      SELECT f.attempt_id,f.timestamp,f.risk,f.state,f.player_x,f.obstacle_x
+      FROM frames f JOIN attempts a ON a.id=f.attempt_id
+      WHERE a.mode='ranked' AND a.status='complete'
+        AND json_extract(a.controller_json,'$.risk_model')='geometric_clearance_v2'
+        AND f.risk IS NOT NULL
+    """+where+" ORDER BY f.attempt_id,f.timestamp",params).fetchall()
+    if not frames:
+        return {"model":"geometric_clearance_v2","labeled_frames":0,"bins":[],
+                "note":"No completed attempts have yet been recorded with the new risk model."}
+    ids=sorted({int(r[0]) for r in frames})
+    marks=','.join('?' for _ in ids)
+    events=db.execute(f"select attempt_id,timestamp,kind from events where attempt_id in ({marks}) and kind in ('obstacle_passed','shield_used','death') order by attempt_id,timestamp",ids).fetchall()
+    by_attempt={}
+    for aid,ts,kind in events: by_attempt.setdefault(int(aid),[]).append((float(ts),str(kind)))
+    buckets={i:{"frames":0,"collisions":0,"passages":0} for i in range(10)}
+    for aid,ts,risk,state,player_x,obstacle_x in frames:
+        # Ignore menus, death screens and mid-flight frames that have no
+        # upcoming gate geometry; those otherwise inherit the later death
+        # event and badly bias the apparent risk calibration.
+        if state!="playing" or player_x is None or obstacle_x is None:
+            continue
+        gap_x=float(obstacle_x)-float(player_x)
+        if gap_x < -20.0 or gap_x > 300.0:
+            continue
+        nearby=[kind for event_ts,kind in by_attempt.get(int(aid),()) if 0<=event_ts-float(ts)<=1.5]
+        collision=any(k in ('shield_used','death') for k in nearby)
+        passage='obstacle_passed' in nearby
+        if not collision and not passage: continue
+        b=max(0,min(9,int(float(risk)*10)))
+        buckets[b]['frames']+=1
+        buckets[b]['collisions']+=int(collision)
+        buckets[b]['passages']+=int(passage)
+    return {"model":"geometric_clearance_v2","labeled_frames":sum(x['frames'] for x in buckets.values()),
+            "label_window_seconds":1.5,"bins":[{"risk_low":i/10,"risk_high":(i+1)/10,
+              **v,"observed_collision_fraction":round(v['collisions']/v['frames'],4) if v['frames'] else None,
+              "observed_passage_fraction":round(v['passages']/v['frames'],4) if v['frames'] else None}
+              for i,v in buckets.items() if v['frames']>=10],
+            "note":"Outcome fractions are observational and frames within one attempt are correlated; do not read them as independent probabilities."}
+
+
+def analyze(db_path: Path,since_hours:int|None=None) -> dict:
     db = sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)
     db.execute("PRAGMA query_only=ON")
-    attempts = _sequences(db)
+    cutoff=time.time()-int(since_hours)*3600 if since_hours is not None else None
+    attempts = _sequences(db,cutoff)
+    time_filter=" AND started_at>=?" if cutoff is not None else ""
+    time_params=(cutoff,) if cutoff is not None else ()
     verified_count, max_score = db.execute(
         "SELECT count(*), coalesce(max(score),0) FROM attempts "
-        "WHERE mode='ranked' AND status='complete' AND score_verified=1"
-    ).fetchone()
+        "WHERE mode='ranked' AND status='complete' AND score_verified=1"+time_filter,
+        time_params).fetchone()
 
     candidates = [seq for _, seq in attempts.values() if len(seq) >= 4]
     # Pick the recorded opening that agrees with the most other runs (a medoid),
@@ -116,12 +171,14 @@ def analyze(db_path: Path) -> dict:
     for lo, hi, label in BANDS:
         row = db.execute("""SELECT count(*),round(avg(green_orbs),3),min(green_orbs),max(green_orbs)
                             FROM attempts WHERE mode='ranked' AND status='complete'
-                            AND score_verified=1 AND score>=? AND score<?""", (lo, hi)).fetchone()
+                            AND score_verified=1 AND score>=? AND score<?"""+time_filter, (lo, hi)+time_params).fetchone()
         orb_bands[label] = {"attempts": row[0], "mean_collected_green_orbs": row[1],
                             "min": row[2], "max": row[3]}
 
     report = {
         "source": "full-rate SQLite observations from completed, score-verified Ranked attempts",
+        "window_hours":since_hours,
+        "risk_index_calibration":_risk_calibration(db,cutoff),
         "method": {"new_gate_detection": f"next-obstacle x jumps forward by more than {GATE_JUMP_PX:.0f} capture pixels",
                    "geometry": "normalized gap center and width; both within 0.025 of reference",
                    "reference_selection": "recorded 4-gate opening matching the most other openings",
@@ -133,7 +190,8 @@ def analyze(db_path: Path) -> dict:
         "opening_match_outcomes": outcomes,
         "collected_green_orbs_by_score": orb_bands,
         "limits": [
-            "The highest score-verified recording is 958, so the claimed 1500-score cutoff is not covered.",
+            (f"The highest score-verified recording in this window is {int(max_score)}, so the claimed 1500-score cutoff is not covered."
+             if int(max_score)<1500 else "This window contains at least one score-verified recording at or above 1500."),
             "Green-orb totals record collections, not complete spawned groups; they cannot verify the five-orb spawn claim.",
             "The opening-match outcome comparison is observational; it does not prove that the pattern caused the score difference.",
             "Gap sequences come from vision detections; missed walls and temporary gap carry-forward can affect the inferred sequence.",
@@ -147,8 +205,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=str(ROOT / "data" / "play2win.sqlite3"))
     parser.add_argument("--out", default=str(ROOT / "data" / "reports" / "obstacle_patterns.json"))
+    parser.add_argument("--since-hours",type=int,default=None,help="Limit analysis to attempts started within this many recent hours")
     args = parser.parse_args()
-    report = analyze(Path(args.db))
+    report = analyze(Path(args.db),args.since_hours)
     output = Path(args.out)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")

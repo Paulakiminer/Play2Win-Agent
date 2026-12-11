@@ -1,4 +1,4 @@
-"""ADB connectivity, lifecycle, and touch input for the selected Android device."""
+"""ADB connectivity, lifecycle, and touch input for the selected Android phone."""
 
 from __future__ import annotations
 
@@ -77,18 +77,14 @@ class AndroidDevice:
         return run_checked([self.adb, *args], timeout=timeout)
 
     def connect(self) -> DeviceInfo:
-        self.serial = check_device(self.adb, self.config.get("device_serial", ""))
+        self.serial = check_device(self.adb)
         model = self.command("shell", "getprop", "ro.product.model")
         size = self.command("shell", "wm", "size")
         density = self.command("shell", "wm", "density")
-        m_size = re.search(r"Override size:\s*(\d+)x(\d+)", size, re.IGNORECASE) or re.search(
-            r"(?:Physical size:\s*)?(\d+)x(\d+)", size, re.IGNORECASE
-        )
-        m_density = re.search(r"Override density:\s*(\d+)", density, re.IGNORECASE) or re.search(
-            r"(?:Physical density:\s*)?(\d+)", density, re.IGNORECASE
-        )
+        m_size = re.search(r"(\d+)x(\d+)", size)
+        m_density = re.search(r"(\d+)", density)
         if not m_size:
-            raise RuntimeError(f"Could not read the Android display size: {size}")
+            raise RuntimeError(f"Could not read the phone display size: {size}")
         self.info = DeviceInfo(self.serial, model, (int(m_size[1]), int(m_size[2])), int(m_density[1]) if m_density else 0)
         self.log(f"Connected {model} ({self.serial}), {self.info.resolution[0]}x{self.info.resolution[1]}")
         return self.info
@@ -118,21 +114,26 @@ class AndroidDevice:
         x = max(0, min(w - 1, round(x_norm * w)))
         y = max(0, min(h - 1, round(y_norm * h)))
         started = time.perf_counter()
+        shell_status = None
         with self._shell_lock:
             try:
                 shell = self._ensure_shell()
                 assert shell.stdin is not None and shell.stdout is not None
-                shell.stdin.write(f"cmd input tap {x} {y}; echo __TAP_OK__\n")
+                shell.stdin.write(f"cmd input tap {x} {y}; echo __TAP_OK__:$?\n")
                 shell.stdin.flush()
                 while True:
                     line = shell.stdout.readline()
                     if not line:
                         raise RuntimeError("persistent adb shell closed")
                     if "__TAP_OK__" in line:
+                        code=line.rsplit("__TAP_OK__:",1)[-1].strip()
+                        shell_status=int(code) if code.isdigit() else -1
                         break
             except Exception:
                 self._close_shell()
                 self.command("shell", "input", "tap", str(x), str(y), timeout=3)
+        if shell_status != 0:
+            raise RuntimeError(f"Android input tap failed with shell status {shell_status}")
         elapsed = time.perf_counter() - started
         self.input_latencies.append(elapsed)
         if len(self.input_latencies) > 200:
@@ -173,7 +174,7 @@ class AndroidDevice:
         package = self.config["package_name"]
         self.wake_display()
         if self.is_locked():
-            raise DeviceLockedError("Android device is locked; unlock it to continue")
+            raise DeviceLockedError("Phone is locked; unlock the Redmi Note 9 Pro to continue")
         if force_restart:
             self.force_stop()
             deadline = time.monotonic() + 10
@@ -186,7 +187,7 @@ class AndroidDevice:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.is_locked():
-                raise DeviceLockedError("Android device became locked while opening the game")
+                raise DeviceLockedError("Phone became locked while opening the game")
             if self.foreground_package() == package:
                 return
             time.sleep(.25)
@@ -203,7 +204,7 @@ class AndroidDevice:
             return False
 
     def screenshot(self) -> bytes:
-        command = [self.adb, "-s", self.serial or check_device(self.adb, self.config.get("device_serial", "")), "exec-out", "screencap", "-p"]
+        command = [self.adb, "-s", self.serial or check_device(self.adb), "exec-out", "screencap", "-p"]
         proc = subprocess.run(command, capture_output=True, timeout=5,
                               creationflags=NO_CONSOLE)
         if proc.returncode or not proc.stdout.startswith(b"\x89PNG"):

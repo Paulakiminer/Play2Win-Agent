@@ -45,6 +45,20 @@ class AttemptStore:
           id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER, timestamp REAL NOT NULL,
           kind TEXT NOT NULL, detail TEXT, FOREIGN KEY(attempt_id) REFERENCES attempts(id));
         CREATE INDEX IF NOT EXISTS events_kind_attempt_idx ON events(kind,attempt_id);
+        CREATE TABLE IF NOT EXISTS tap_actions(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL,
+          chosen_at REAL NOT NULL, submitted_at REAL, completed_at REAL,
+          status TEXT NOT NULL, latency_ms REAL, reason TEXT NOT NULL DEFAULT '',
+          context_json TEXT NOT NULL DEFAULT '{}', error TEXT,
+          FOREIGN KEY(attempt_id) REFERENCES attempts(id));
+        CREATE INDEX IF NOT EXISTS tap_actions_attempt_status_idx ON tap_actions(attempt_id,status);
+        CREATE INDEX IF NOT EXISTS tap_actions_chosen_idx ON tap_actions(chosen_at);
+        CREATE TABLE IF NOT EXISTS control_decisions(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL,
+          chosen_at REAL NOT NULL, action TEXT NOT NULL, tap_action_id INTEGER,
+          context_json TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id),
+          FOREIGN KEY(tap_action_id) REFERENCES tap_actions(id));
+        CREATE INDEX IF NOT EXISTS control_decisions_time_idx ON control_decisions(chosen_at);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY AUTOINCREMENT,attempt_id INTEGER,ts_capture REAL NOT NULL,screen_w INTEGER NOT NULL,screen_h INTEGER NOT NULL,capture_w INTEGER,capture_h INTEGER,state TEXT,confidence REAL,player_x REAL,player_y REAL,velocity REAL,acceleration REAL,orientation REAL,obstacle_x REAL,gap_top REAL,gap_bottom REAL,obstacle_speed REAL,shields INTEGER,blue_progress REAL,power_active INTEGER,orbs_json TEXT NOT NULL,image_path TEXT,processing_ms REAL NOT NULL,FOREIGN KEY(attempt_id) REFERENCES attempts(id));
         CREATE INDEX IF NOT EXISTS observation_time_idx ON observations(ts_capture);
@@ -88,10 +102,51 @@ class AttemptStore:
         self.db.execute("INSERT INTO events(attempt_id,timestamp,kind,detail) VALUES(?,?,?,?)",(attempt_id,time.time(),kind,detail))
         self.db.commit()
 
+    def tap_action_chosen(self,attempt_id:int,chosen_at:float,reason:str,context:dict|None=None)->int:
+        cur=self.db.execute("insert into tap_actions(attempt_id,chosen_at,status,reason,context_json) values(?,?,?,?,?)",
+                             (int(attempt_id),float(chosen_at),'chosen',str(reason)[:300],json.dumps(context or {},separators=(',',':'))))
+        self.db.commit(); return int(cur.lastrowid)
+
+    def tap_action_update(self,action_id:int,status:str,*,submitted_at:float|None=None,
+                          completed_at:float|None=None,latency_ms:float|None=None,error:str|None=None):
+        if status not in ('submitted','completed','skipped','failed'):
+            raise ValueError(f'Unsupported tap action status: {status}')
+        self.db.execute("update tap_actions set status=?,submitted_at=coalesce(?,submitted_at),completed_at=coalesce(?,completed_at),latency_ms=coalesce(?,latency_ms),error=coalesce(?,error) where id=?",
+                        (status,submitted_at,completed_at,latency_ms,str(error)[:500] if error else None,int(action_id)))
+        self.db.commit()
+
+    def tap_delivery_stats(self,hours:int=24)->dict:
+        cut=time.time()-max(1,int(hours))*3600
+        row=self.db.execute("select count(*) chosen,sum(submitted_at is not null) submitted,sum(status='completed') completed,sum(status='skipped') skipped,sum(status='failed') failed,avg(case when status='completed' then latency_ms end) mean_latency_ms from tap_actions where chosen_at>=?",(cut,)).fetchone()
+        return {"window_hours":int(hours),"chosen":int(row['chosen'] or 0),"submitted":int(row['submitted'] or 0),"completed":int(row['completed'] or 0),"skipped":int(row['skipped'] or 0),"failed":int(row['failed'] or 0),"mean_latency_ms":round(float(row['mean_latency_ms'] or 0),2)}
+
+    def control_decision(self,attempt_id:int,chosen_at:float,action:str,context:dict,
+                         tap_action_id:int|None=None):
+        if action not in ('tap','wait'):
+            raise ValueError(f'Unsupported controller action: {action}')
+        self.db.execute("insert into control_decisions(attempt_id,chosen_at,action,tap_action_id,context_json) values(?,?,?,?,?)",
+                        (int(attempt_id),float(chosen_at),action,tap_action_id,json.dumps(context,separators=(',',':'))))
+        self.db.commit()
+
+    def trajectory_examples(self,hours:int=24,limit:int=20000)->list[dict]:
+        cut=time.time()-max(1,int(hours))*3600
+        rows=self.db.execute("""
+          SELECT d.action,d.context_json,d.attempt_id,a.score,a.score_verified,a.successful_passages,
+                 a.duration_s,t.status AS tap_status
+          FROM control_decisions d
+          JOIN attempts a ON a.id=d.attempt_id
+          LEFT JOIN tap_actions t ON t.id=d.tap_action_id
+          WHERE d.chosen_at>=? AND a.mode='ranked' AND a.status='complete'
+            AND (a.score_verified=1 OR a.successful_passages>0)
+            AND (d.action='wait' OR t.status='completed')
+          ORDER BY d.chosen_at DESC LIMIT ?
+        """,(cut,max(1,int(limit)))).fetchall()
+        return [dict(row) for row in rows]
+
     def observation(self,attempt_id:int|None,timestamp:float,frame_shape,scene,processing_ms:float,device_resolution=None,motion=None,image_path=None):
         ch,cw=frame_shape[:2]
         w,h=device_resolution if device_resolution else (cw,ch)
-        orbs=[{"x":float(o.x),"y":float(o.y),"kind":o.kind,"radius":float(o.radius),"confidence":float(o.confidence)} for o in scene.orbs]
+        orbs=[{"x":float(o.x),"y":float(o.y),"kind":o.kind,"radius":float(o.radius),"confidence":float(o.confidence),"track_id":o.track_id} for o in scene.orbs]
         p=scene.player
         self._observation_buffer.append((attempt_id,float(timestamp),int(w),int(h),int(cw),int(ch),scene.state.value,float(scene.confidence),p[0] if p else None,p[1] if p else None,getattr(motion,'velocity',None),getattr(motion,'acceleration',None),scene.orientation,scene.next_obstacle_x,scene.gap[0] if scene.gap else None,scene.gap[1] if scene.gap else None,scene.obstacle_speed,scene.shields,scene.blue_progress,int(bool(scene.power_active)),json.dumps(orbs,separators=(",",":")),str(image_path) if image_path else None,float(processing_ms)))
         if len(self._observation_buffer)>=60:self.flush_observations()

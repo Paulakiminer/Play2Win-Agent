@@ -38,6 +38,7 @@ class PredictiveController:
         self.power_active_until = 0.0
         self.taps_total = 0
         self.last_reason = ""
+        self._previous_last_tap = 0.0
 
     def _simulate_policy(self, y0: float, v0: float, g: float, v_tap: float,
                          latency: float, cooldown: float, first_tap_at: float | None,
@@ -137,6 +138,7 @@ class PredictiveController:
         if scene.next_obstacle_x is not None:
             eta = max(0.22, (max(0.0, dx_norm) + 0.14) / max(0.20, speed_norm))
             horizon = min(horizon, max(0.35, eta))
+        crossing_eta = max(0.0, dx_norm) / max(0.20, speed_norm)
 
         # Target safe green/blue orbs inside the safe corridor without risking wall contact.
         orb_target = None
@@ -178,6 +180,30 @@ class PredictiveController:
             horizon, reference_y, safe_low, safe_high
         )
 
+        # Score the actual gate-entry window explicitly. The trajectory
+        # rollout already handles continuous movement; this adds a stronger
+        # penalty if the predicted craft center is outside the opening when
+        # the leading edge and the rest of the gate reach the player.
+        def gate_crossing_penalty(points: list[float]) -> float:
+            if not gap or crossing_eta > horizon or len(points) < 2:
+                return 0.0
+            penalties=[]
+            for offset in (0.0, .025, .055):
+                at=min(horizon,crossing_eta + offset / max(.20,speed_norm))
+                idx=min(len(points)-1,max(0,round(at / horizon * (len(points)-1))))
+                y=points[idx]
+                if y < safe_low:
+                    penalties.append(24.0 + (safe_low-y)*180.0)
+                elif y > safe_high:
+                    penalties.append(24.0 + (y-safe_high)*180.0)
+                else:
+                    clearance=min(y-safe_low,safe_high-y)
+                    penalties.append(max(0.0, .025-clearance)*90.0)
+            return sum(penalties)/len(penalties)
+
+        tap_cost += gate_crossing_penalty(tap_pts)
+        wait_cost += gate_crossing_penalty(wait_pts)
+
         # Analytic safety & climb triggers.
         dt_react = 0.045
         y_react = y_norm + v_norm * dt_react + 0.5 * g * dt_react * dt_react
@@ -200,7 +226,13 @@ class PredictiveController:
         tap = allowed and (floor_emergency or (not ceiling_danger and (need_lift or tap_cost + 0.35 < wait_cost)))
         best_cost = tap_cost if tap else wait_cost
         best_path = [p * h for p in (tap_pts if tap else wait_pts)]
-        risk = min(1.0, max(0.0, best_cost / 15.0))
+        # `risk` is a geometric danger index, not a probability. Base it on
+        # predicted clearance from a wall/gap edge so it has a meaningful,
+        # monotone relationship to collision outcomes for later empirical
+        # calibration from the tap-action ledger.
+        normalized_path=[p / h for p in best_path]
+        min_clearance=min((min(y-safe_low,safe_high-y) for y in normalized_path),default=0.0)
+        risk=min(1.0,max(0.0,1.0-min_clearance/max(.015,margin)))
 
         reason = "coasting inside safe corridor"
         if floor_emergency and tap:
@@ -216,11 +248,6 @@ class PredictiveController:
         if orb_target and risk < self.params.orb_risk_budget:
             reason = f"tracking {orb_target[2]} orb safely"
 
-        if tap:
-            self.last_tap = now
-            self.tap_times.append(now)
-            self.taps_total += 1
-            self.physics.note_tap(now)
         self.last_reason = reason
         return Decision(
             tap, reason, risk, best_path, reference_y,
@@ -266,10 +293,6 @@ class PredictiveController:
         cooldown = max(0.09, min(0.22, self.params.tap_cooldown))
         allowed = now - self.last_tap >= cooldown and len(self.tap_times) < self.params.max_taps_per_second
         if danger and allowed:
-            self.last_tap = now
-            self.tap_times.append(now)
-            self.taps_total += 1
-            self.physics.note_tap(now)
             self.last_reason = "player detection lost; predicted lower-bound rescue tap"
             return Decision(
                 tap=True,
@@ -290,6 +313,25 @@ class PredictiveController:
             target_y=h * 0.88,
             parameters={"dropout_elapsed_s": elapsed, "projected_y": future_y},
         )
+
+    def register_tap(self, timestamp: float) -> None:
+        """Record an ADB-accepted tap in controller and physics state."""
+        t=float(timestamp)
+        self._previous_last_tap=self.last_tap
+        self.last_tap=t
+        self.tap_times.append(t)
+        self.taps_total+=1
+        self.physics.note_tap(t)
+
+    def cancel_tap(self,timestamp:float) -> None:
+        """Revert a tap prediction if the device command failed."""
+        t=float(timestamp)
+        if abs(self.last_tap-t)>1e-6:
+            return
+        self.tap_times=[x for x in self.tap_times if abs(x-t)>1e-6]
+        self.last_tap=self._previous_last_tap
+        self.taps_total=max(0,self.taps_total-1)
+        self.physics.cancel_tap(t)
 
     def learn_after_attempt(self, duration: float, score: int, collisions: int) -> dict:
         """Keep bounded telemetry without destabilizing calibrated physics."""

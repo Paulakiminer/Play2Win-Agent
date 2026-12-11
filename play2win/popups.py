@@ -66,9 +66,10 @@ class PopupMonitor:
         normalized = re.sub(r"[^A-Z0-9]+", " ", text.upper()).strip()
         if "NO ACTIVE CONTEST" in normalized or "THERE IS NO ACTIVE CONTEST" in normalized:
             return "no_active_contest"
-        # Some full-screen ads place their close control at the bottom, outside
-        # the top-right X detector. Require both labels to avoid confusing an
-        # ordinary game screen with an advertisement.
+        # A full-screen ad can be a video/interstitial with its close control
+        # at the bottom, so the top-right X detector will not classify it.
+        # Requiring both the CTA and close label distinguishes that layout from
+        # the game's menu and the centered contest notice.
         if "LEARN MORE" in normalized and "CLOSE" in normalized:
             return "advertisement"
         if has_button and any(word in normalized for word in (

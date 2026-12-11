@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import json
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from logging.handlers import RotatingFileHandler
@@ -21,6 +22,7 @@ from .ocr import ScoreReader
 from .popups import PopupMonitor
 from .storage import AttemptStore
 from .vision import Scene, ScreenState, Vision
+from .trajectory_memory import TrajectoryMemory
 from .rl import PolicyWrapper, active_checkpoint, ai_status, scene_observation
 
 
@@ -47,6 +49,8 @@ class AgentRunner:
         self.config=config
         self.logger=make_logger()
         self.store=AttemptStore(ROOT/config.get("database", "data/play2win.sqlite3"))
+        self.trajectory_memory=TrajectoryMemory(self.store,hours=24)
+        self._memory_attempts_since_refresh=0
         # Keep the since-program-start score window stable across dashboard
         # restarts and UI updates; initialize it only on a fresh database.
         if self.store.get_setting("program_started_at") is None:
@@ -54,7 +58,18 @@ class AgentRunner:
         self.device=AndroidDevice(config,self.log)
         self._input_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-adb-input")
         self._image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-image-writer")
+        self._health_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-device-health")
+        self._foreground_future=None
+        self._foreground_future_kind=None
+        self._foreground_recovery_pending=False
+        self._analytics_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-recent-analysis")
+        self._pattern_report_future=None
+        self._attempts_since_pattern_report=0
         self._input_future=None
+        self._input_action_id=None
+        self._input_action_chosen_mono=None
+        self._tap_stats_cache={"chosen":0,"submitted":0,"completed":0,"skipped":0,"failed":0,"mean_latency_ms":0.0}
+        self._last_control_decision_ts=0.0
         self._image_future=None
         self._input_busy_logged_at=0.0
         self.physics=PhysicsModel()
@@ -115,6 +130,8 @@ class AgentRunner:
         self._last_revive_tap=0.0
         self._last_failed_tap=0.0
         self._last_ad_restart=0.0
+        self._last_ad_close_tap=0.0
+        self._ad_close_attempts=0
         self._last_popup_tap=0.0
         self._popup_taps=0
         self._popup_last_seen=0.0
@@ -129,20 +146,77 @@ class AgentRunner:
         self.logger.info(message,*args)
         self._publish({"log":message % args if args else message})
 
-    def _submit_touch(self,x:float,y:float)->bool:
+    def _resolve_input_action(self):
+        future=self._input_future
+        if future is None or not future.done():
+            return
+        action_id=self._input_action_id
+        chosen_mono=self._input_action_chosen_mono
+        try:
+            latency_s=float(future.result())
+            if action_id is not None:
+                self.store.tap_action_update(action_id,"completed",completed_at=time.time(),latency_ms=latency_s*1000)
+            if latency_s>0 and action_id is not None:
+                observed=max(.02,min(.12,latency_s))
+                self.physics.tap_latency_s=.8*self.physics.tap_latency_s+.2*observed
+        except Exception as exc:
+            if action_id is not None:
+                self.store.tap_action_update(action_id,"failed",completed_at=time.time(),error=str(exc))
+            if chosen_mono is not None:
+                self.controller.cancel_tap(chosen_mono)
+            self.log("ADB gameplay tap failed: %s",exc)
+        finally:
+            self._input_action_id=None
+            self._input_action_chosen_mono=None
+
+    def _submit_touch(self,x:float,y:float,action_id:int|None=None,chosen_mono:float|None=None)->bool:
         """Keep synchronous ADB round trips off the real-time perception loop."""
+        self._resolve_input_action()
+        if self._foreground_recovery_pending:
+            if action_id is not None:
+                self.store.tap_action_update(action_id,"skipped",error="game foreground recovery in progress")
+            return False
         future=self._input_future
         if future is not None and not future.done():
             now=time.monotonic()
+            if action_id is not None:
+                self.store.tap_action_update(action_id,"skipped",error="ADB input worker still handling the prior command")
             if now-self._input_busy_logged_at>5:
                 self._input_busy_logged_at=now
                 self.log("ADB input worker busy; skipped a duplicate tap to preserve frame cadence")
             return False
-        if future is not None:
-            try: future.result()
-            except Exception as exc: self.log("Previous ADB tap failed: %s",exc)
+        self._input_action_id=action_id
+        self._input_action_chosen_mono=chosen_mono
         self._input_future=self._input_executor.submit(self.device.touch,x,y)
+        if action_id is not None:
+            self.store.tap_action_update(action_id,"submitted",submitted_at=time.time())
         return True
+
+    def _nearby_orb_track(self,kind:str,scene:Scene,w:int,h:int)->int|None:
+        player=scene.player or (self.current_scene.player if self.current_scene else None)
+        if player is None:
+            return None
+        orbs=[]
+        for candidate_scene in (self.current_scene,scene):
+            if candidate_scene:
+                orbs.extend(o for o in candidate_scene.orbs if o.kind==kind and o.track_id is not None)
+        if not orbs:
+            return None
+        orb=min(orbs,key=lambda o:(o.x-player[0])**2+(o.y-player[1])**2)
+        return int(orb.track_id) if abs(orb.x-player[0])<=w*.09 and abs(orb.y-player[1])<=h*.09 else None
+
+    def _refresh_recent_pattern_report(self):
+        try:
+            from .pattern_analysis import analyze
+            report=analyze(self.store.path,since_hours=24)
+            out=ROOT/"data"/"reports"/"obstacle_patterns_24h.json"
+            out.parent.mkdir(parents=True,exist_ok=True)
+            temp=out.with_suffix(".json.tmp")
+            temp.write_text(json.dumps(report,indent=2),encoding="utf-8")
+            temp.replace(out)
+            self.log("Recent 24h pattern/risk report refreshed (%d verified Ranked attempts)",report["verified_ranked_attempts"])
+        except Exception as exc:
+            self.log("Recent pattern analysis failed: %s",exc)
 
     def _publish(self,update:dict):
         # A hidden dashboard preview should not enqueue video frames or force
@@ -156,6 +230,7 @@ class AgentRunner:
         if hasattr(self,"store") and now-self._stats_updated>5.0:
             self._stats_cache=self.store.stats(); self._stats_updated=now
             self._collection_cache=self.store.observation_stats()
+            self._tap_stats_cache=self.store.tap_delivery_stats(24)
         if now-self._ai_cache_at>5.0:
             self._ai_cache=ai_status(); self._ai_cache_at=now
         update.update({"status":self.status,"stats":self._stats_cache,
@@ -172,6 +247,8 @@ class AgentRunner:
                        "decision":self.current_decision.reason if self.current_decision else "",
                        "attempt_seconds":(time.perf_counter()-self.attempt_started) if self.attempt_id else 0.0,
                        "passages":self.successful_passages,
+                       "tap_delivery":self._tap_stats_cache,
+                       "trajectory_memory":{"examples":len(self.trajectory_memory.examples),"attempts":self.trajectory_memory.attempt_count},
                        "device":(f'{self.device.info.model} {self.device.info.resolution[0]}x{self.device.info.resolution[1]}'
                                  if self.device.info else None),
                        "policy":self.learned_policy_name,
@@ -268,6 +345,7 @@ class AgentRunner:
             if self.learned_policy: self.learned_policy.reset()
             self.attempt_started=time.perf_counter()
             params=vars(self.controller.params).copy()
+            params["risk_model"]="geometric_clearance_v2"
             attempt_mode=self.config.get("game_mode","ranked")
             self.attempt_id=self.store.start_attempt(params,attempt_mode)
             self.store.event(self.attempt_id,"attempt_start","ranked_input_disabled_by_authorization_gate" if not self.automation_allowed else "ranked_automated")
@@ -275,6 +353,7 @@ class AgentRunner:
             self.green_orbs=0; self.blue_orbs=0; self.shields_used=0; self.collisions=0; self.successful_passages=0
             self._prev_shields=None; self._prev_blue_progress=None; self._prev_wall_x=None; self._current_pillar_counted=False
             self._shield_candidate=None; self._shield_candidate_count=0; self._stable_shields=None
+            self._last_control_decision_ts=0.0
             frame_h=float(self.capture.rect["height"]) if (self.capture and self.capture.rect) else 982.0
             self.physics=PhysicsModel(frame_height=frame_h)
             prior_physics=self.store.get_setting("physics_model",{}) or {}
@@ -296,6 +375,7 @@ class AgentRunner:
     def _finish_attempt(self,scene,reason="game_over",status="complete"):
         if self.attempt_id is None:
             return
+        self._resolve_input_action()
         duration=time.perf_counter()-self.attempt_started
         if duration<2.0:
             self.store.finish_attempt(self.attempt_id,None,duration,self.attempt_max_speed,0,"stale_result",
@@ -359,12 +439,24 @@ class AgentRunner:
             else:
                 self.log("Could not save result screenshot for attempt %d",self.attempt_id)
         params=vars(self.controller.params).copy()
+        params["risk_model"]="geometric_clearance_v2"
         if reason=="game_over" and self.collisions==0:
             self.collisions=1
         self.store.finish_attempt(self.attempt_id,score,duration,self.attempt_max_speed,self.collisions,reason,params,status=status,
                                   green_orbs=self.green_orbs,blue_orbs=self.blue_orbs,shields_used=self.shields_used,
                                   successful_passages=self.successful_passages,score_verified=score_verified,score_source=score_source,
                                   result_image_path=result_image_path)
+        self._memory_attempts_since_refresh+=1
+        if self._memory_attempts_since_refresh>=3 or time.time()-self.trajectory_memory.last_refresh>180:
+            memory_report=self.trajectory_memory.refresh()
+            self._memory_attempts_since_refresh=0
+            self.log("Recent route memory refreshed: %d decisions from %d attempts",
+                     memory_report["examples"],memory_report["attempts"])
+        self._attempts_since_pattern_report+=1
+        if self._attempts_since_pattern_report>=3:
+            if self._pattern_report_future is None or self._pattern_report_future.done():
+                self._pattern_report_future=self._analytics_executor.submit(self._refresh_recent_pattern_report)
+                self._attempts_since_pattern_report=0
         reward=self.controller.learn_after_attempt(duration,score or 0,self.collisions) if status=="complete" else "skipped"
         if status=="complete":
             self.store.set_setting("controller",vars(self.controller.params))
@@ -418,9 +510,11 @@ class AgentRunner:
             return
         if self.completed >= int(self.config.get("max_attempts",0)) > 0:
             self.status="Attempt limit reached"; self.stop_event.set(); return
-        # The connected Android display's ranked button is centered at normalized y=.76;
+        # The connected phone's ranked button is centered at normalized y=.76;
         # this scales with the display size read from ADB at connection time.
-        self._submit_touch(.50,float(self.config.get("ranked_button_y",.76)))
+        if not self._submit_touch(.50,float(self.config.get("ranked_button_y",.76))):
+            self.status="Waiting for device input availability"
+            return
         self._menu_tapped=True
         self._menu_tap_at=time.monotonic()
         self.status="Starting Ranked"
@@ -444,7 +538,7 @@ class AgentRunner:
         consecutive_errors=0
         try:
             # Startup is intentionally retryable: ADB can be reinitializing, the
-            # device can be asleep, or Android can still be showing another app.
+            # phone can be asleep, or Android can still be showing another app.
             # Never run the controller until Play2Win owns the focused window.
             info=None
             while not self.stop_event.is_set():
@@ -457,8 +551,8 @@ class AgentRunner:
                         timeout=float(self.config.get("foreground_timeout_s",30)))
                     break
                 except Exception as exc:
-                    self.status="Waiting for device unlock" if "locked" in str(exc).lower() else "Recovering Android device startup"
-                    self.log("Android device startup will retry: %s",exc)
+                    self.status="Waiting for phone unlock" if "locked" in str(exc).lower() else "Recovering phone startup"
+                    self.log("Phone startup will retry: %s",exc)
                     self.stop_event.wait(min(3.0,float(self.config.get("startup_retry_s",2))))
             if self.stop_event.is_set():
                 return
@@ -470,6 +564,7 @@ class AgentRunner:
             stage_totals={"capture":0.0,"vision":0.0,"popup":0.0,"store":0.0,"controller":0.0,"publish":0.0}
             stage_samples=0
             while not self.stop_event.is_set():
+                self._resolve_input_action()
                 if self.pause_event.is_set():
                     time.sleep(.05); continue
                 if self.manual_restart_event.is_set():
@@ -480,14 +575,36 @@ class AgentRunner:
                 loop_start=time.perf_counter()
                 try:
                     now=time.monotonic()
-                    if now-last_foreground_check>=float(self.config.get("foreground_check_s",5.0)):
+                    if self._foreground_future is not None and self._foreground_future.done():
+                        future=self._foreground_future
+                        kind=self._foreground_future_kind
+                        self._foreground_future=None
+                        self._foreground_future_kind=None
+                        try:
+                            result=future.result()
+                            if kind=="check" and result!=self.config["package_name"]:
+                                self._foreground_recovery_pending=True
+                                self.status="Returning to Play2Win"
+                                self.log("Play2Win left foreground; restoring it asynchronously")
+                                self._foreground_future=self._health_executor.submit(self.device.ensure_game_foreground,timeout=15)
+                                self._foreground_future_kind="recovery"
+                            elif kind=="recovery":
+                                self._foreground_recovery_pending=False
+                                self.status="Running"
+                                self.log("Play2Win foreground restored")
+                        except Exception as exc:
+                            if kind=="recovery":
+                                self._foreground_recovery_pending=True
+                            self.log("Asynchronous foreground check/recovery failed: %s",exc)
+                    check_interval=max(2.0,float(self.config.get("foreground_check_s",5.0)))
+                    if self._foreground_future is None and now-last_foreground_check>=check_interval:
                         last_foreground_check=now
-                        if self.device.foreground_package()!=self.config["package_name"]:
-                            self.status="Returning to Play2Win"
-                            self.log("Play2Win left foreground; bringing the game back")
-                            self.device.ensure_game_foreground(timeout=15)
-                            self.status="Running"
-                            continue
+                        if self._foreground_recovery_pending:
+                            self._foreground_future=self._health_executor.submit(self.device.ensure_game_foreground,timeout=15)
+                            self._foreground_future_kind="recovery"
+                        else:
+                            self._foreground_future=self._health_executor.submit(self.device.foreground_package)
+                            self._foreground_future_kind="check"
                     stage_t=time.perf_counter(); frame,ts=self.capture.read()
                     stage_totals["capture"]+=(time.perf_counter()-stage_t)*1000
                     capture_age_s=max(0.0,time.perf_counter()-ts)
@@ -528,6 +645,8 @@ class AgentRunner:
                         if self._shield_candidate_count>=3:
                             self._stable_shields=self._shield_candidate
                     scene.shields=self._stable_shields
+                    if self.attempt_id is None and scene.state==ScreenState.PLAYING and scene.player is not None:
+                        self._open_attempt()
                     # Preserve every captured observation (including menus and
                     # popups); writes are buffered in SQLite for low latency.
                     device_resolution=self.device.info.resolution if self.device.info else (w,h)
@@ -565,13 +684,17 @@ class AgentRunner:
                                 self.store.event(self.attempt_id,"shield_used",f"remaining={scene.shields}")
                             elif scene.shields>self._prev_shields:
                                 self.green_orbs+=scene.shields-self._prev_shields
-                                self.store.event(self.attempt_id,"green_orb_collected",f"shields={scene.shields}")
+                                track_id=self._nearby_orb_track("green",scene,w,h)
+                                self.store.event(self.attempt_id,"green_orb_collected",
+                                                 f"shields={scene.shields};confirmed_by=shield_counter;track_id={track_id}")
                         if scene.shields is not None:
                             self._prev_shields=scene.shields
                         if scene.blue_progress is not None:
                             if self._prev_blue_progress is not None and scene.blue_progress>self._prev_blue_progress+.12:
                                 self.blue_orbs+=max(1,round((scene.blue_progress-self._prev_blue_progress)*5))
-                                self.store.event(self.attempt_id,"blue_orb_progress",f"progress={scene.blue_progress:.2f}")
+                                track_id=self._nearby_orb_track("blue",scene,w,h)
+                                self.store.event(self.attempt_id,"blue_orb_progress",
+                                                 f"progress={scene.blue_progress:.2f};confirmed_by=charge_meter;track_id={track_id}")
                             self._prev_blue_progress=scene.blue_progress
                         if bool(scene.power_active) and not bool(getattr(self,"_prev_power_active",False)):
                             self.store.event(self.attempt_id,"power_up_activated","vision state changed to active")
@@ -591,6 +714,19 @@ class AgentRunner:
                     self.current_scene=scene
                     stage_t=time.perf_counter()
                     decision=self.controller.decide(scene,h,ts)
+                    decision_context=self.trajectory_memory.features(
+                        scene,self.physics,w,h,self.successful_passages)
+                    if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
+                        route=self.trajectory_memory.recommend(decision_context)
+                        emergency=any(token in decision.reason.casefold() for token in
+                                      ("boundary guard","rescue tap","upper wall guard"))
+                        if route and not emergency:
+                            desired=route["action"]=="tap"
+                            safe_to_override=(not decision.tap or decision.risk<=.40)
+                            if desired!=decision.tap and safe_to_override:
+                                decision.tap=desired
+                                decision.reason=(f"verified-route memory {route['action']} "
+                                                 f"({route['confidence']:.0%}; {route['attempts']} attempts)")
                     if self.learned_policy and self.runtime_mode=='ai' and scene.state==ScreenState.PLAYING and scene.player:
                         try:
                             policy_obs=scene_observation(scene,self.physics,w,h,self._last_policy_action if hasattr(self,'_last_policy_action') else 0)
@@ -609,9 +745,21 @@ class AgentRunner:
                     if scene.state!=ScreenState.AD:
                         self._ad_since=None
                     action="tap" if decision.tap else "wait"
+                    action_id=None
                     if decision.tap:
-                        self._submit_touch(.50,.50)
-                        self.attempt_taps+=1
+                        if self.attempt_id is not None:
+                            decision_context.update({"risk_index":decision.risk,
+                                                     "source_policy":self.learned_policy_name if self.runtime_mode=="ai" else "predictive_automation",
+                                                     "frame_timestamp_monotonic":ts})
+                            action_id=self.store.tap_action_chosen(self.attempt_id,time.time(),decision.reason,decision_context)
+                        submitted=self._submit_touch(.50,.50,action_id=action_id,chosen_mono=ts)
+                        if submitted:
+                            self.controller.register_tap(ts)
+                            self.attempt_taps+=1
+                    input_pending=bool(self._input_future is not None and not self._input_future.done())
+                    if self.attempt_id and (decision.tap or (not input_pending and ts-self._last_control_decision_ts>=.25)):
+                        self.store.control_decision(self.attempt_id,time.time(),action,decision_context,action_id)
+                        self._last_control_decision_ts=ts
                     if self.attempt_id and time.perf_counter()-self.last_store>.12:
                         self.store.frame(self.attempt_id,scene,self.physics.state,action,decision.risk,(time.perf_counter()-loop_start)*1000)
                         self.last_store=time.perf_counter()
@@ -682,10 +830,11 @@ class AgentRunner:
                                 if signature!=self._last_popup_signature:
                                     self._last_popup_signature=signature
                                     self.log("Unrecognized game popup; input paused: %s",scene.popup_text[:100].replace("\n"," "))
-                            # OCR is asynchronous. If an unknown button-bearing
+                            # The popup OCR is asynchronous; on an occasional
+                            # ad frame it may only say "checking" before OCR
+                            # identifies the ad. If a button-bearing unknown
                             # interstitial remains after selecting Ranked and
-                            # no attempt starts, force-stop/relaunch instead of
-                            # leaving the runner paused indefinitely.
+                            # no attempt has begun, restart rather than stall.
                             if (self.automation_allowed and self.attempt_id is None and self._menu_tapped
                                     and scene.popup_kind in ("checking", "unknown")
                                     and time.monotonic()-self._menu_tap_at>=12.0
@@ -704,21 +853,38 @@ class AgentRunner:
                         if self.auto_restart and self.automation_allowed and not self.stop_event.is_set() and (had_attempt or not self._menu_tapped):
                             self._restart()
                     elif scene.state==ScreenState.AD:
-                        # Ads can appear instead of the match after the Play
-                        # Ranked tap. Nothing in an ad is ever tapped (its
-                        # controls lead to install links), so use the same
-                        # force-stop and relaunch recovery as a stalled game.
-                        self._ad_since=None
+                        # Do not relaunch immediately: a transient/full-screen
+                        # interstitial often appears after Play Ranked and may
+                        # expose a safe X after its countdown. Only tap a
+                        # vision-identified close control; never touch ad CTA
+                        # or install buttons. Relaunch only if the overlay
+                        # remains stuck after a bounded wait.
                         if not self.automation_allowed:
                             self.status="Ad detected; automatic recovery is disabled"
                         elif self._restart_in_progress:
                             self.status="Restarting game after an ad"
-                        elif time.monotonic()-self._last_ad_restart>6.0:
-                            self._last_ad_restart=time.monotonic()
-                            self.log("Ad detected instead of the Ranked match; force-stopping and relaunching the app")
-                            self._restart()
                         else:
-                            self.status="Ad detected; restarting game"
+                            ad_now=time.monotonic()
+                            if self._ad_since is None:
+                                self._ad_since=ad_now
+                                self._ad_close_attempts=0
+                            ad_age=ad_now-self._ad_since
+                            if (scene.close_button is not None and ad_age>=1.5
+                                    and self._ad_close_attempts<3
+                                    and ad_now-self._last_ad_close_tap>=2.0):
+                                self._submit_touch(*scene.close_button)
+                                self._last_ad_close_tap=ad_now
+                                self._ad_close_attempts+=1
+                                self.store.event(self.attempt_id,"ad_close_tap",
+                                                 f"identified_x={scene.close_button};attempt={self._ad_close_attempts}")
+                                self.log("Tapped the visually identified ad close control (%d/3)",self._ad_close_attempts)
+                                self.status="Ad detected; dismissing its identified close control"
+                            elif ad_age>=15.0 and ad_now-self._last_ad_restart>8.0:
+                                self._last_ad_restart=ad_now
+                                self.log("Ad overlay persisted for %.1fs; force-stopping and relaunching",ad_age)
+                                self._restart()
+                            else:
+                                self.status=f"Ad overlay; waiting for a safe close ({max(0,15-ad_age):.0f}s recovery timeout)"
                     elif scene.state==ScreenState.UNKNOWN:
                         if self._unknown_since is None: self._unknown_since=time.monotonic()
                         if time.monotonic()-self._unknown_since>25:
@@ -789,5 +955,7 @@ class AgentRunner:
             self.worker.join(timeout=10)
         self._input_executor.shutdown(wait=True,cancel_futures=False)
         self._image_executor.shutdown(wait=True,cancel_futures=False)
+        self._health_executor.shutdown(wait=True,cancel_futures=False)
+        self._analytics_executor.shutdown(wait=True,cancel_futures=False)
         self.popup_monitor.close()
         self.store.close()

@@ -32,6 +32,7 @@ class PhysicsModel:
         self._prev_v: float | None = None
         self._tap_at: float | None = None
         self._tap_applied: bool = True
+        self._tap_previous_state: tuple[float | None, bool] | None = None
         self.samples = 0
         self.tap_samples = 0
         self._tap_vel_samples: list[float] = []
@@ -94,8 +95,19 @@ class PhysicsModel:
 
     def note_tap(self, timestamp: float | None = None) -> None:
         t = timestamp if timestamp is not None else time.perf_counter()
+        self._tap_previous_state = (self._tap_at, self._tap_applied)
         self._tap_at = t
         self._tap_applied = False
+
+    def cancel_tap(self, timestamp: float) -> None:
+        """Undo the latest predicted tap when ADB reports it was not delivered."""
+        if self._tap_at is None or abs(self._tap_at-float(timestamp)) > 1e-6:
+            return
+        if self._tap_previous_state is not None:
+            self._tap_at, self._tap_applied = self._tap_previous_state
+        else:
+            self._tap_at, self._tap_applied = None, True
+        self._tap_previous_state = None
 
     def predict(self, dt: float, taps: tuple[float, ...] = ()) -> float | None:
         s = self.state

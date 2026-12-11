@@ -29,6 +29,7 @@ class Orb:
     kind: str
     radius: float
     confidence: float
+    track_id: int | None = None
 
 
 @dataclass
@@ -70,6 +71,8 @@ class Vision:
         self.smooth_wall_speed: float | None = None
         self.last_gap: tuple[float, float] | None = None
         self.last_gap_time = 0.0
+        self._orb_tracks: dict[int, tuple[str,float,float,float]] = {}
+        self._next_orb_track_id = 1
 
     @staticmethod
     def _has_pause_button(hsv: np.ndarray) -> bool:
@@ -243,6 +246,29 @@ class Vision:
             pillar_mask = cv2.dilate(pillar_mask, np.ones((5, 5), np.uint8))
         return wall, pillar_mask
 
+    def _assign_orb_tracks(self,orbs:list[Orb],width:int,height:int,now:float)->None:
+        """Assign stable short-lived IDs to same-color detections across frames."""
+        live={tid:t for tid,t in self._orb_tracks.items() if now-t[3] <= .65}
+        used=set()
+        for orb in orbs:
+            candidates=[]
+            for tid,(kind,tx,ty,seen_at) in live.items():
+                if tid in used or kind!=orb.kind:
+                    continue
+                dt=max(0.0,now-seen_at)
+                predicted_x=tx-(self.smooth_wall_speed or 0.0)*dt
+                distance=((orb.x-predicted_x)**2+(orb.y-ty)**2)**.5
+                if distance <= max(width*.14,height*.10):
+                    candidates.append((distance,tid))
+            if candidates:
+                _,orb.track_id=min(candidates)
+                used.add(orb.track_id)
+            else:
+                orb.track_id=self._next_orb_track_id
+                self._next_orb_track_id+=1
+            live[orb.track_id]=(orb.kind,float(orb.x),float(orb.y),now)
+        self._orb_tracks=live
+
     def observe(self, frame: np.ndarray) -> Scene:
         h, w = frame.shape[:2]
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -367,6 +393,9 @@ class Vision:
                             continue
                     confidence = min(1.0, len(group) / 4)
                     scene.orbs.append(Orb(cx, cy, name, float(max(gbw, gbh) / 2), confidence))
+
+        # IDs allow HUD-confirmed pickup events to name the orb track.
+        self._assign_orb_tracks(scene.orbs,w,h,now_tick)
 
         # Two green charge lamps in the upper-left HUD are the shield counter.
         if state == ScreenState.PLAYING:

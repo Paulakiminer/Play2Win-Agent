@@ -1,0 +1,329 @@
+{
+  "source": "full-rate SQLite observations from completed, score-verified Ranked attempts",
+  "window_hours": 24,
+  "risk_index_calibration": {
+    "model": "geometric_clearance_v2",
+    "labeled_frames": 564,
+    "label_window_seconds": 1.5,
+    "bins": [
+      {
+        "risk_low": 0.6,
+        "risk_high": 0.7,
+        "frames": 16,
+        "collisions": 1,
+        "passages": 16,
+        "observed_collision_fraction": 0.0625,
+        "observed_passage_fraction": 1.0
+      },
+      {
+        "risk_low": 0.7,
+        "risk_high": 0.8,
+        "frames": 45,
+        "collisions": 6,
+        "passages": 45,
+        "observed_collision_fraction": 0.1333,
+        "observed_passage_fraction": 1.0
+      },
+      {
+        "risk_low": 0.8,
+        "risk_high": 0.9,
+        "frames": 68,
+        "collisions": 13,
+        "passages": 63,
+        "observed_collision_fraction": 0.1912,
+        "observed_passage_fraction": 0.9265
+      },
+      {
+        "risk_low": 0.9,
+        "risk_high": 1.0,
+        "frames": 423,
+        "collisions": 88,
+        "passages": 401,
+        "observed_collision_fraction": 0.208,
+        "observed_passage_fraction": 0.948
+      }
+    ],
+    "note": "Outcome fractions are observational and frames within one attempt are correlated; do not read them as independent probabilities."
+  },
+  "method": {
+    "new_gate_detection": "next-obstacle x jumps forward by more than 100 capture pixels",
+    "geometry": "normalized gap center and width; both within 0.025 of reference",
+    "reference_selection": "recorded 4-gate opening matching the most other openings",
+    "attempts_with_sequence": 500
+  },
+  "verified_ranked_attempts": 506,
+  "max_verified_score": 1291,
+  "reference_first_gates": [
+    {
+      "center": 0.681,
+      "width": 0.218
+    },
+    {
+      "center": 0.599,
+      "width": 0.219
+    },
+    {
+      "center": 0.496,
+      "width": 0.198
+    },
+    {
+      "center": 0.623,
+      "width": 0.22
+    },
+    {
+      "center": 0.33,
+      "width": 0.203
+    },
+    {
+      "center": 0.496,
+      "width": 0.218
+    },
+    {
+      "center": 0.399,
+      "width": 0.216
+    },
+    {
+      "center": 0.338,
+      "width": 0.21
+    }
+  ],
+  "repeatability_by_score_and_prefix_length": {
+    "0-149": {
+      "1": {
+        "attempts_with_enough_gates": 228,
+        "matching_reference_prefix": 217,
+        "match_fraction": 0.9518
+      },
+      "2": {
+        "attempts_with_enough_gates": 188,
+        "matching_reference_prefix": 161,
+        "match_fraction": 0.8564
+      },
+      "3": {
+        "attempts_with_enough_gates": 159,
+        "matching_reference_prefix": 116,
+        "match_fraction": 0.7296
+      },
+      "4": {
+        "attempts_with_enough_gates": 128,
+        "matching_reference_prefix": 43,
+        "match_fraction": 0.3359
+      },
+      "5": {
+        "attempts_with_enough_gates": 71,
+        "matching_reference_prefix": 8,
+        "match_fraction": 0.1127
+      },
+      "6": {
+        "attempts_with_enough_gates": 41,
+        "matching_reference_prefix": 2,
+        "match_fraction": 0.0488
+      },
+      "7": {
+        "attempts_with_enough_gates": 17,
+        "matching_reference_prefix": 1,
+        "match_fraction": 0.0588
+      }
+    },
+    "150-499": {
+      "1": {
+        "attempts_with_enough_gates": 177,
+        "matching_reference_prefix": 171,
+        "match_fraction": 0.9661
+      },
+      "2": {
+        "attempts_with_enough_gates": 177,
+        "matching_reference_prefix": 168,
+        "match_fraction": 0.9492
+      },
+      "3": {
+        "attempts_with_enough_gates": 177,
+        "matching_reference_prefix": 151,
+        "match_fraction": 0.8531
+      },
+      "4": {
+        "attempts_with_enough_gates": 177,
+        "matching_reference_prefix": 111,
+        "match_fraction": 0.6271
+      },
+      "5": {
+        "attempts_with_enough_gates": 176,
+        "matching_reference_prefix": 53,
+        "match_fraction": 0.3011
+      },
+      "6": {
+        "attempts_with_enough_gates": 175,
+        "matching_reference_prefix": 47,
+        "match_fraction": 0.2686
+      },
+      "7": {
+        "attempts_with_enough_gates": 172,
+        "matching_reference_prefix": 45,
+        "match_fraction": 0.2616
+      }
+    },
+    "500-999": {
+      "1": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 86,
+        "match_fraction": 0.9663
+      },
+      "2": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 83,
+        "match_fraction": 0.9326
+      },
+      "3": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 68,
+        "match_fraction": 0.764
+      },
+      "4": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 50,
+        "match_fraction": 0.5618
+      },
+      "5": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 33,
+        "match_fraction": 0.3708
+      },
+      "6": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 31,
+        "match_fraction": 0.3483
+      },
+      "7": {
+        "attempts_with_enough_gates": 89,
+        "matching_reference_prefix": 29,
+        "match_fraction": 0.3258
+      }
+    },
+    "1000-1500": {
+      "1": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 2,
+        "match_fraction": 1.0
+      },
+      "2": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 2,
+        "match_fraction": 1.0
+      },
+      "3": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 2,
+        "match_fraction": 1.0
+      },
+      "4": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 1,
+        "match_fraction": 0.5
+      },
+      "5": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 1,
+        "match_fraction": 0.5
+      },
+      "6": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 1,
+        "match_fraction": 0.5
+      },
+      "7": {
+        "attempts_with_enough_gates": 2,
+        "matching_reference_prefix": 1,
+        "match_fraction": 0.5
+      }
+    },
+    "1501+": {
+      "1": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "2": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "3": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "4": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "5": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "6": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      },
+      "7": {
+        "attempts_with_enough_gates": 0,
+        "matching_reference_prefix": 0,
+        "match_fraction": null
+      }
+    }
+  },
+  "opening_match_outcomes": {
+    "matches_first_four": {
+      "attempts": 205,
+      "mean_verified_score": 358.19,
+      "mean_green_orbs": 3.893,
+      "mean_obstacle_passages": 14.02
+    },
+    "other_openings": {
+      "attempts": 191,
+      "mean_verified_score": 274.41,
+      "mean_green_orbs": 3.576,
+      "mean_obstacle_passages": 11.92
+    }
+  },
+  "collected_green_orbs_by_score": {
+    "0-149": {
+      "attempts": 238,
+      "mean_collected_green_orbs": 1.945,
+      "min": 0,
+      "max": 7
+    },
+    "150-499": {
+      "attempts": 177,
+      "mean_collected_green_orbs": 3.503,
+      "min": 2,
+      "max": 10
+    },
+    "500-999": {
+      "attempts": 89,
+      "mean_collected_green_orbs": 5.73,
+      "min": 2,
+      "max": 15
+    },
+    "1000-1500": {
+      "attempts": 2,
+      "mean_collected_green_orbs": 8.0,
+      "min": 8,
+      "max": 8
+    },
+    "1501+": {
+      "attempts": 0,
+      "mean_collected_green_orbs": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "limits": [
+    "The highest score-verified recording in this window is 1291, so the claimed 1500-score cutoff is not covered.",
+    "Green-orb totals record collections, not complete spawned groups; they cannot verify the five-orb spawn claim.",
+    "The opening-match outcome comparison is observational; it does not prove that the pattern caused the score difference.",
+    "Gap sequences come from vision detections; missed walls and temporary gap carry-forward can affect the inferred sequence."
+  ]
+}
