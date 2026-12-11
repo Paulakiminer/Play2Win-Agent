@@ -69,6 +69,7 @@ class Dashboard:
         self.shutdown_after_run = tk.BooleanVar(value=bool(config.get("shutdown_after_run", False)))
         self._run_deadline = None
         self._shutdown_due = False
+        self._score_window_refresh_at = 0.0
         self.algo_var = tk.StringVar(value="recurrent_ppo")
         self.train_steps = tk.IntVar(value=int(config.get("ai_training_timesteps", 8192)))
         self.training_var = tk.StringVar(value="idle")
@@ -260,6 +261,27 @@ class Dashboard:
         self.review_scores_button = ttk.Button(stats, text="Review unverified scores",
                                                 command=self._open_score_review)
         self.review_scores_button.grid(row=len(keys), column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        window = ttk.LabelFrame(stats, text="Custom Ranked score range (completed attempts)", padding=6)
+        window.grid(row=len(keys) + 1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        window.columnconfigure(0, weight=1)
+        range_row = ttk.Frame(window)
+        range_row.grid(row=0, column=0, sticky="ew")
+        ttk.Label(range_row, text="Scores from the last").pack(side="left")
+        saved_hours = self.runner.store.get_setting("score_window_hours", 8)
+        try:
+            saved_hours = min(720, max(1, int(saved_hours)))
+        except (TypeError, ValueError):
+            saved_hours = 8
+        self.score_window_hours = tk.IntVar(value=saved_hours)
+        ttk.Spinbox(range_row, from_=1, to=720, increment=1, width=5,
+                    textvariable=self.score_window_hours).pack(side="left", padx=(6, 4))
+        ttk.Label(range_row, text="hours").pack(side="left")
+        ttk.Button(range_row, text="Show scores",
+                   command=lambda: self._refresh_custom_score_window(save=True)).pack(side="left", padx=(8, 0))
+        self.score_window_label = ttk.Label(window, text="", font=("Segoe UI", 9, "bold"))
+        self.score_window_label.grid(row=1, column=0, sticky="w", pady=(5, 0))
+        self.score_window_detail = ttk.Label(window, text="", wraplength=360)
+        self.score_window_detail.grid(row=2, column=0, sticky="w")
         logbox = ttk.LabelFrame(frame, text="Recent activity", padding=6)
         logbox.grid(row=1, column=0, sticky="nsew", pady=8)
         self.log_text = tk.Text(logbox, height=10, wrap="word", state="disabled", font=("Consolas", 8))
@@ -804,6 +826,27 @@ class Dashboard:
             text=f"{stats.get('reviewable_score_count',0)} reviewable | {stats.get('excluded_missing_screenshot_count',0)} excluded: no screenshot")
         self.runner._publish({})
 
+    def _refresh_custom_score_window(self, save=False):
+        try:
+            hours = int(self.score_window_hours.get())
+            result = self.runner.store.score_window_stats(hours, "ranked")
+            if save:
+                self.runner.store.set_setting("score_window_hours", hours)
+            unit = "hour" if hours == 1 else "hours"
+            self.score_window_label.configure(text=f"Verified Ranked points in the last {hours} {unit}: "
+                                                    f"{result['verified_points']:,}")
+            self.score_window_detail.configure(
+                text=(f"{result['verified_attempts']:,} verified completed attempts | "
+                      f"{result['unverified_attempts']:,} unverified or unreadable scores | "
+                      f"{result['completed_attempts']:,} completed attempts total. "
+                      "Only verified scores are included.")
+            )
+            self._score_window_refresh_at = time.monotonic()
+        except Exception as exc:
+            self.score_window_label.configure(text="Could not calculate this score range")
+            self.score_window_detail.configure(text=str(exc))
+            self._score_window_refresh_at = time.monotonic()
+
     # ----------------------------------------------------------------- poll
     def _refresh_ai(self, update):
         status = update.get("ai_status") or {}
@@ -828,6 +871,8 @@ class Dashboard:
             self.root.focus_force()
             self._start()
         self._poll_training()
+        if time.monotonic() - self._score_window_refresh_at >= 10.0:
+            self._refresh_custom_score_window()
         last_ai = {}
         for update in self.runner.drain_updates():
             self.status_var.set(update.get("status", self.runner.status))

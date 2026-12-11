@@ -26,7 +26,7 @@ The dashboard can run either, and reports which one is actually in control.
 
 ## Setup
 
-Windows and Python 3.13. See [START_HERE.md](START_HERE.md) for a fresh-clone walkthrough. Run `Start-Play2Win.bat`: first launch installs the Python dependencies, downloads official scrcpy into `tools/`, obtains Android Platform-Tools if ADB is unavailable (after the user accepts Google's SDK terms), creates `config.json` from the tracked example if needed, and creates writable runtime folders. Local config, downloaded tools, databases, screenshots, logs and checkpoints remain outside Git.
+Windows and Python 3.13. See [START_HERE.md](START_HERE.md) for a fresh-clone walkthrough. Run `Start-Play2Win.bat`: first launch installs the Python dependencies, downloads official scrcpy into `tools/`, obtains Android Platform-Tools if ADB is unavailable (after the user accepts Google's SDK terms), creates `config.json` from the tracked example if needed, and creates writable runtime folders. Local config, downloaded tools, databases, screenshots, logs and checkpoints remain outside Git. After setup, double-click `Start Play2Win.vbs` to open the dashboard without a command window.
 
 ```powershell
 git clone https://github.com/Paulakiminer/Play2Win-Agent.git

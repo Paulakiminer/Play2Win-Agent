@@ -297,5 +297,37 @@ class AttemptStore:
             return {"score":int(x["score"]),"attempts":int(x["n"]),"missing_scores":int(x["missing"])}
         return {"mode":mode,"attempts":r["attempts"],"best_score":r["best"],"total_score":r["total_score"],"last_24h":period(now-86400),"since_program_start":period(since),"program_started_at":since,"unverified_score_total":r["unverified_score_total"],"unverified_score_count":r["unverified_score_count"],"missing_score_count":r["missing_score_count"],"reviewable_score_count":int(reviewable),"excluded_missing_screenshot_count":int(excluded),"average_score":round(r["avg"],2),"best_duration":round(r["best_duration"],1),"last_score":last["score"] if last else None,"green_orbs":r["green"],"blue_orbs":r["blue"],"collisions":r["collisions"],"passages":r["passages"]}
 
+    def score_window_stats(self, hours: int, mode: str = "ranked", now: float | None = None) -> dict:
+        """Sum verified scores from completed attempts ending in the last N hours."""
+        try:
+            hours = int(hours)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Hours must be a whole number from 1 to 720") from exc
+        if hours < 1 or hours > 720:
+            raise ValueError("Hours must be between 1 and 720")
+        if mode not in ("ranked", "practice"):
+            raise ValueError(f"Unsupported game mode: {mode}")
+
+        end = time.time() if now is None else float(now)
+        start = end - hours * 3600
+        row = self.db.execute("""
+            SELECT COUNT(*) AS completed_attempts,
+                   COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) AS verified_points,
+                   COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) AS verified_attempts,
+                   COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) AS unverified_attempts
+            FROM attempts
+            WHERE status='complete' AND mode=? AND ended_at>=? AND ended_at<=?
+        """, (mode, start, end)).fetchone()
+        return {
+            "mode": mode,
+            "hours": hours,
+            "window_start": start,
+            "window_end": end,
+            "completed_attempts": int(row["completed_attempts"]),
+            "verified_points": int(row["verified_points"]),
+            "verified_attempts": int(row["verified_attempts"]),
+            "unverified_attempts": int(row["unverified_attempts"]),
+        }
+
     def close(self):
         self.db.commit(); self.db.close()
