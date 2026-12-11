@@ -722,10 +722,13 @@ class AgentRunner:
                                       ("boundary guard","rescue tap","upper wall guard"))
                         if route and not emergency:
                             desired=route["action"]=="tap"
-                            safe_to_override=(not decision.tap or decision.risk<=.40)
+                            # Route memory is advisory in both directions. In
+                            # particular, a remembered TAP must never bypass
+                            # the live trajectory risk gate.
+                            safe_to_override=decision.risk<=.40
                             if desired!=decision.tap and safe_to_override:
                                 decision.tap=desired
-                                decision.reason=(f"verified-route memory {route['action']} "
+                                decision.reason=(f"recent-route memory {route['action']} "
                                                  f"({route['confidence']:.0%}; {route['attempts']} attempts)")
                     if self.learned_policy and self.runtime_mode=='ai' and scene.state==ScreenState.PLAYING and scene.player:
                         try:
