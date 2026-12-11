@@ -55,6 +55,8 @@ class Dashboard:
         self.score_review_photo = None
         self.score_review_items = []
         self.score_review_index = 0
+        self._score_ocr_training_active = False
+        self._manual_ocr_trained_count = self._last_manual_ocr_training_count()
         self.status_var = tk.StringVar(value="Stopped")
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
         self.detail_var = tk.StringVar(value="Connect an authorized Android phone or tablet by USB and press Start.")
@@ -83,6 +85,7 @@ class Dashboard:
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.root.after(70, self._poll)
         self.root.after(500, self._check_run_deadline)
+        self.root.after(3000, self._maybe_train_ocr_from_new_corrections)
         if bool(config.get("auto_start", True)):
             self.root.after(500, self._start)
 
@@ -702,8 +705,46 @@ class Dashboard:
         """Train a versioned digit CNN off the UI thread from human-confirmed scores."""
         if not self.score_review_window or not self.score_review_window.winfo_exists():
             return
-        self.train_score_ocr_button.configure(state="disabled")
-        self.score_review_feedback.configure(text="Collecting corrected result screenshots and training the local score OCR model…")
+        self._start_score_ocr_training(automatic=False)
+
+    def _last_manual_ocr_training_count(self):
+        """Recover the corrected-label count used by the currently active CNN."""
+        saved=self.runner.store.get_setting("manual_ocr_trained_manual_scores")
+        if saved is not None:
+            return max(0,int(saved))
+        try:
+            pointer=json.loads((ROOT/"checkpoints"/"ocr"/"active_manual_review.json").read_text(encoding="utf-8"))
+            report=json.loads((ROOT/"data"/"reports"/"manual_score_ocr_training.json").read_text(encoding="utf-8"))
+            pointer_checkpoint=Path(pointer.get("checkpoint",""))
+            if not pointer_checkpoint.is_absolute():
+                pointer_checkpoint=ROOT/pointer_checkpoint
+            if pointer_checkpoint.resolve()==Path(report.get("checkpoint","")).resolve():
+                return max(0,int(report.get("manual_scores_found",0)))
+        except Exception:
+            pass
+        return self.runner.store.manual_score_correction_count()
+
+    def _maybe_train_ocr_from_new_corrections(self):
+        """Retrain after enough newly human-verified scores have accumulated."""
+        if self._score_ocr_training_active:
+            return
+        threshold=max(5,int(self.config.get("manual_ocr_retrain_threshold",25)))
+        current=self.runner.store.manual_score_correction_count()
+        if current-self._manual_ocr_trained_count>=threshold:
+            self.runner.log("Starting OCR retraining: %d new manual score corrections (threshold %d)",
+                            current-self._manual_ocr_trained_count,threshold)
+            self._start_score_ocr_training(automatic=True)
+
+    def _start_score_ocr_training(self,automatic:bool):
+        if self._score_ocr_training_active:
+            return
+        self._score_ocr_training_active=True
+        if hasattr(self,"train_score_ocr_button"):
+            self.train_score_ocr_button.configure(state="disabled")
+        if self.score_review_window and self.score_review_window.winfo_exists():
+            message=("New manual corrections reached the retraining threshold. Training OCR in the background…"
+                     if automatic else "Collecting corrected result screenshots and training the local score OCR model…")
+            self.score_review_feedback.configure(text=message)
 
         def worker():
             try:
@@ -716,19 +757,27 @@ class Dashboard:
         threading.Thread(target=worker,name="score-ocr-training",daemon=True).start()
 
     def _score_ocr_training_finished(self,result,error):
-        if not self.score_review_window or not self.score_review_window.winfo_exists():
-            return
-        self.train_score_ocr_button.configure(state="normal")
+        self._score_ocr_training_active=False
+        if hasattr(self,"train_score_ocr_button"):
+            self.train_score_ocr_button.configure(state="normal")
+        has_review=self.score_review_window and self.score_review_window.winfo_exists()
         if error:
-            self.score_review_feedback.configure(text=f"OCR training failed: {error}")
+            self.runner.log("OCR training failed: %s",error)
+            if has_review:
+                self.score_review_feedback.configure(text=f"OCR training failed: {error}")
             return
+        self._manual_ocr_trained_count=int(result.get("manual_scores_found",0))
+        self.runner.store.set_setting("manual_ocr_trained_manual_scores",self._manual_ocr_trained_count)
         promoted="The CNN is now eligible for live OCR suggestions." if result.get("promoted_for_inference") else "The model was saved as a candidate; holdout accuracy was too low for live OCR use."
-        self.score_review_feedback.configure(text=(
+        summary=(
             f"Trained only from {result['attempts_used']} manually corrected attempts "
             f"({result['digit_samples']} digit crops; {result['skipped_attempts'] and len(result['skipped_attempts']) or 0} attempts skipped). "
             f"Held-out digit accuracy: {result['digit_accuracy']:.1%}; full-score accuracy: "
             f"{result['full_score_correct']}/{result['test_attempts']} ({result['full_score_accuracy']:.1%}). "
-            f"{promoted} Checkpoint: {Path(result['checkpoint']).name}"))
+            f"{promoted} Checkpoint: {Path(result['checkpoint']).name}")
+        self.runner.log("OCR training completed: %s",summary)
+        if has_review:
+            self.score_review_feedback.configure(text=summary)
 
     def _refresh_score_review_queue(self):
         if not self.score_review_window or not self.score_review_window.winfo_exists():
@@ -844,16 +893,43 @@ class Dashboard:
             if suggestion:
                 suggested,confidence,mean_confidence=suggestion
                 self.score_review_value.set(str(suggested))
+                references=self.runner.store.manually_verified_score_index().get(int(suggested),[])
+                known_text=(f" It matches manually confirmed attempt {references[0]}, "
+                            "but the CNN alone is not allowed to verify a score.") if references else ""
                 self.score_review_feedback.configure(
                     text=(f"Trained OCR suggests {suggested} (weakest digit {confidence:.1%}; "
-                          f"mean digit confidence {mean_confidence:.1%}). It could not independently verify this score. "
-                          "Check the screenshot before confirming."))
+                          f"mean digit confidence {mean_confidence:.1%}). Retry OCR only fills a suggestion; "
+                          f"it does not change the score ledger.{known_text} "
+                          "This attempt stays unverified until an independent reader agrees or you confirm the screenshot."))
                 return
             self.score_review_feedback.configure(text=f"OCR still cannot verify this score ({source}).")
             return
         self.score_review_value.set(str(score))
+        manual_reference=self.runner.store.manually_verified_score_index().get(int(score),[])
+        if item.get("image_source")=="result" and manual_reference:
+            reference_id=int(manual_reference[0])
+            try:
+                verified=self.runner.store.verify_score_ocr_duplicate(
+                    int(item["id"]),int(score),reference_id,source,detail)
+            except Exception as exc:
+                self.score_review_feedback.configure(text=f"OCR read {score}, but verification could not be saved: {exc}")
+                return
+            if verified:
+                self.runner.log("Retry OCR verified attempt %s as %s by matching manually verified attempt %s",
+                                item["id"],score,reference_id)
+                self.score_review_items.pop(self.score_review_index)
+                if self.score_review_items:
+                    self.score_review_index %= len(self.score_review_items)
+                self._refresh_review_stats()
+                self._show_score_review_item()
+                self.score_review_feedback.configure(
+                    text=f"Verified {score}: this retained result-card OCR matches manually confirmed attempt {reference_id}.")
+                self._maybe_train_ocr_from_new_corrections()
+                return
         self.score_review_feedback.configure(
-            text=f"OCR suggests {score} ({source}). Verify it against the screenshot, then confirm.\n{detail[:240]}")
+            text=(f"OCR suggests {score} ({source}). It remains unverified because it did not match a prior "
+                  "manually confirmed score. Check the screenshot, then confirm the value if correct.\n"
+                  f"{detail[:240]}"))
 
     def _confirm_reviewed_score(self):
         if not self.score_review_items:
@@ -875,6 +951,7 @@ class Dashboard:
             self.score_review_index %= len(self.score_review_items)
         self._refresh_review_stats()
         self._show_score_review_item()
+        self._maybe_train_ocr_from_new_corrections()
 
     def _refresh_review_stats(self):
         stats = self.runner.store.stats("ranked")

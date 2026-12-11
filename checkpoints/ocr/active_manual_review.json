@@ -1,0 +1,9 @@
+{
+  "checkpoint": "checkpoints/ocr/score_cnn_manual_20261211_202846.pt",
+  "full_score_accuracy": 0.9856115107913669,
+  "digit_accuracy": 0.9947089947089947,
+  "test_attempts": 139,
+  "manual_scores_found": 923,
+  "attempts_used": 695,
+  "label_source": "manual_review"
+}

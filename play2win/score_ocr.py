@@ -100,13 +100,19 @@ def train_manual_corrections(epochs=30,seed=31):
                 'full_score_accuracy':full_accuracy,'train_samples':int(tr.sum()),
                 'test_samples':int(va.sum()),'train_attempts':len(train_ids),
                 'test_attempts':sorted(grouped),'label_source':'manual_review',
+                'manual_scores_found':int(collection['manual_scores_found']),
+                'attempts_used':int(collection['attempts_used']),
                 'epochs':int(epochs),'seed':seed},checkpoint)
     promoted=False
     if full_accuracy is not None and len(grouped)>=5 and full_accuracy>=0.80:
         pointer=MODEL/'active_manual_review.json'
-        pointer.write_text(json.dumps({'checkpoint':str(checkpoint.resolve()),'full_score_accuracy':full_accuracy,
-                                      'digit_accuracy':digit_accuracy,'test_attempts':len(grouped),
-                                      'label_source':'manual_review'},indent=2),encoding='utf-8')
+        pointer_tmp=pointer.with_suffix('.json.tmp')
+        pointer_tmp.write_text(json.dumps({'checkpoint':checkpoint.relative_to(ROOT).as_posix(),'full_score_accuracy':full_accuracy,
+                                          'digit_accuracy':digit_accuracy,'test_attempts':len(grouped),
+                                          'manual_scores_found':int(collection['manual_scores_found']),
+                                          'attempts_used':int(collection['attempts_used']),
+                                          'label_source':'manual_review'},indent=2),encoding='utf-8')
+        pointer_tmp.replace(pointer)
         promoted=True
     report={'label_source':'manual_review','manual_scores_found':collection['manual_scores_found'],
             'attempts_used':collection['attempts_used'],'digit_samples':len(data),
@@ -128,6 +134,8 @@ def predict_manual_model(frame):
     try:
         global _MANUAL_MODEL_CACHE
         meta=json.loads(pointer.read_text(encoding='utf-8')); checkpoint=Path(meta['checkpoint'])
+        if not checkpoint.is_absolute():
+            checkpoint=ROOT/checkpoint
         cache_key=(str(checkpoint),checkpoint.stat().st_mtime_ns)
         if globals().get('_MANUAL_MODEL_CACHE_KEY')!=cache_key:
             if not checkpoint.exists(): return None

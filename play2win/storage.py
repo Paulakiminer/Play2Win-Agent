@@ -233,6 +233,14 @@ class AttemptStore:
             result.setdefault(int(row['score']),[]).append(int(row['id']))
         return result
 
+    def manual_score_correction_count(self):
+        """Count human-confirmed scores used as OCR training labels."""
+        row=self.db.execute("""
+            SELECT COUNT(*) FROM attempts WHERE mode='ranked' AND status='complete'
+              AND score_verified=1 AND score_source='manual_review' AND score IS NOT NULL
+        """).fetchone()
+        return int(row[0])
+
     def verify_score_ocr_duplicate(self,attempt_id:int,score:int,matched_attempt_id:int,source:str,detail:str=''):
         """Verify a pending score only when it matches a human-confirmed score."""
         attempt_id=int(attempt_id); score=int(score); matched_attempt_id=int(matched_attempt_id)
