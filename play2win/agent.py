@@ -47,7 +47,10 @@ class AgentRunner:
         self.config=config
         self.logger=make_logger()
         self.store=AttemptStore(ROOT/config.get("database", "data/play2win.sqlite3"))
-        self.store.set_setting("program_started_at", time.time())
+        # Keep the since-program-start score window stable across dashboard
+        # restarts and UI updates; initialize it only on a fresh database.
+        if self.store.get_setting("program_started_at") is None:
+            self.store.set_setting("program_started_at", time.time())
         self.device=AndroidDevice(config,self.log)
         self._input_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-adb-input")
         self._image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-image-writer")
