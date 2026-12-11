@@ -6,7 +6,7 @@ Install 64-bit Python 3.13 with the Python Launcher. The setup script obtains th
 
 ## 2. Download and set up
 
-Because this repository is private, the owner must first add your GitHub account under **Settings → Collaborators**. Then clone it and open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, provisions scrcpy/ADB as needed, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment and local tool files. After the first setup, double-click `Start Play2Win.vbs` to launch the dashboard without opening a command window.
+Because this repository is private, the owner must first add your GitHub account under **Settings → Collaborators**. Then clone it and open the cloned `Play2Win-Agent` folder. Double-click **Start-Play2Win.bat**. On the first launch it creates `.venv`, installs the pinned Python dependencies, provisions scrcpy/ADB as needed, creates a local `config.json` from `config.example.json`, and makes the runtime folders. The initial Torch installation can take several minutes. Later launches reuse the environment and local tool files. Dashboard automation captures scrcpy off-screen through Windows Graphics Capture, so the phone mirror does not cover the computer. The standalone Phase 1 viewer remains visible. After the first setup, double-click `Start Play2Win.vbs` to launch the dashboard without opening a command window.
 
 ```powershell
 git clone https://github.com/Paulakiminer/Play2Win-Agent.git

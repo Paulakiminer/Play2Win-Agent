@@ -11,7 +11,7 @@ The dashboard can run either, and reports which one is actually in control.
 
 | Problem | Effect | Fix |
 | --- | --- | --- |
-| The scrcpy mirror could be covered by another window; MSS reads composed desktop pixels | Perception saw a chat window labelled "playing": no player, no gaps, garbage observations, useless control | `scrcpy --always-on-top`, plus an occlusion check that re-raises the window and refuses frames instead of treating desktop pixels as the phone (`capture.py`, `phase1.point_over_window`) |
+| The scrcpy mirror covered the desktop and desktop capture failed when other windows overlapped it | The user could not work on the computer during automation, and perception could read another app's pixels | The integrated dashboard starts scrcpy off-screen and captures its window directly with Windows Graphics Capture by HWND. It does not scan the desktop, and the live view is received without an on-screen mirror overlay (`capture.py`). The standalone Phase 1 viewer remains an explicitly visible preview. |
 | The screen classifier fell back to `PLAYING` at 0.35 confidence | Menus and loading screens were treated as gameplay | A `PLAYING` frame must contain the detected craft, otherwise it is `LOADING` (`vision.py`) |
 | Craft detection used a 3×3 opening on a 442×982 capture where the craft is a 3–5 px line; the state streak also forced `UNKNOWN` whenever the state flickered | The craft was found in only ~26% of real gameplay frames, so gap/distance/velocity were mostly defaults and the agent played blind | 2×2 closing instead of opening, relaxed size bounds, craft restricted to the left third, streak gate limited to ambiguous screens, wider wall tolerance, gaps inferred when only one pillar is visible, 150 ms gap persistence |
 | Automated Ranked play was unconditionally disabled by a config flag | The automation program never sent a tap | `ranked_automation_permitted` is now a visible, explicit developer authorization in `config.json` and a checkbox on the dashboard |
@@ -75,6 +75,10 @@ Additional entry points:
 The Control tab changes the active mode immediately. The selected mode and active action policy are shown on the dashboard. Ranked taps require the explicit authorization toggle and `ranked_automation_permitted` configuration. Practice is never selected.
 
 When OCR identifies the exact **No Active Contest** notice, the runner taps its detected OK button. If the color-based button detector misses it, the known centered OK-button position is used only for that exact recognized notice; unknown dialogs remain untouched. Each recovery tap and target source is logged.
+
+## Desktop use during automation
+
+The integrated dashboard starts scrcpy off-screen and receives frames from its window through Windows Graphics Capture. It does not capture or scan your desktop, and the phone mirror does not cover other applications. You can use or switch between PC apps while phone automation continues. The dashboard preview is separate; hiding it stops only preview updates. The standalone Phase 1 live feed remains a visible diagnostic preview.
 
 ## Dashboard
 
