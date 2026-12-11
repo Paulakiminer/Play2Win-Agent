@@ -3,44 +3,44 @@
   "window_hours": 24,
   "risk_index_calibration": {
     "model": "geometric_clearance_v2",
-    "labeled_frames": 564,
+    "labeled_frames": 793,
     "label_window_seconds": 1.5,
     "bins": [
       {
         "risk_low": 0.6,
         "risk_high": 0.7,
-        "frames": 16,
+        "frames": 22,
         "collisions": 1,
-        "passages": 16,
-        "observed_collision_fraction": 0.0625,
+        "passages": 22,
+        "observed_collision_fraction": 0.0455,
         "observed_passage_fraction": 1.0
       },
       {
         "risk_low": 0.7,
         "risk_high": 0.8,
-        "frames": 45,
+        "frames": 61,
         "collisions": 6,
-        "passages": 45,
-        "observed_collision_fraction": 0.1333,
+        "passages": 61,
+        "observed_collision_fraction": 0.0984,
         "observed_passage_fraction": 1.0
       },
       {
         "risk_low": 0.8,
         "risk_high": 0.9,
-        "frames": 68,
+        "frames": 85,
         "collisions": 13,
-        "passages": 63,
-        "observed_collision_fraction": 0.1912,
-        "observed_passage_fraction": 0.9265
+        "passages": 80,
+        "observed_collision_fraction": 0.1529,
+        "observed_passage_fraction": 0.9412
       },
       {
         "risk_low": 0.9,
         "risk_high": 1.0,
-        "frames": 423,
-        "collisions": 88,
-        "passages": 401,
-        "observed_collision_fraction": 0.208,
-        "observed_passage_fraction": 0.948
+        "frames": 608,
+        "collisions": 142,
+        "passages": 569,
+        "observed_collision_fraction": 0.2336,
+        "observed_passage_fraction": 0.9359
       }
     ],
     "note": "Outcome fractions are observational and frames within one attempt are correlated; do not read them as independent probabilities."
@@ -49,9 +49,9 @@
     "new_gate_detection": "next-obstacle x jumps forward by more than 100 capture pixels",
     "geometry": "normalized gap center and width; both within 0.025 of reference",
     "reference_selection": "recorded 4-gate opening matching the most other openings",
-    "attempts_with_sequence": 500
+    "attempts_with_sequence": 501
   },
-  "verified_ranked_attempts": 506,
+  "verified_ranked_attempts": 507,
   "max_verified_score": 1291,
   "reference_first_gates": [
     {
@@ -127,39 +127,39 @@
     },
     "150-499": {
       "1": {
-        "attempts_with_enough_gates": 177,
-        "matching_reference_prefix": 171,
-        "match_fraction": 0.9661
+        "attempts_with_enough_gates": 178,
+        "matching_reference_prefix": 172,
+        "match_fraction": 0.9663
       },
       "2": {
-        "attempts_with_enough_gates": 177,
-        "matching_reference_prefix": 168,
-        "match_fraction": 0.9492
+        "attempts_with_enough_gates": 178,
+        "matching_reference_prefix": 169,
+        "match_fraction": 0.9494
       },
       "3": {
-        "attempts_with_enough_gates": 177,
-        "matching_reference_prefix": 151,
-        "match_fraction": 0.8531
+        "attempts_with_enough_gates": 178,
+        "matching_reference_prefix": 152,
+        "match_fraction": 0.8539
       },
       "4": {
-        "attempts_with_enough_gates": 177,
-        "matching_reference_prefix": 111,
-        "match_fraction": 0.6271
+        "attempts_with_enough_gates": 178,
+        "matching_reference_prefix": 112,
+        "match_fraction": 0.6292
       },
       "5": {
-        "attempts_with_enough_gates": 176,
+        "attempts_with_enough_gates": 177,
         "matching_reference_prefix": 53,
-        "match_fraction": 0.3011
+        "match_fraction": 0.2994
       },
       "6": {
-        "attempts_with_enough_gates": 175,
+        "attempts_with_enough_gates": 176,
         "matching_reference_prefix": 47,
-        "match_fraction": 0.2686
+        "match_fraction": 0.267
       },
       "7": {
-        "attempts_with_enough_gates": 172,
+        "attempts_with_enough_gates": 173,
         "matching_reference_prefix": 45,
-        "match_fraction": 0.2616
+        "match_fraction": 0.2601
       }
     },
     "500-999": {
@@ -276,10 +276,10 @@
   },
   "opening_match_outcomes": {
     "matches_first_four": {
-      "attempts": 205,
-      "mean_verified_score": 358.19,
+      "attempts": 206,
+      "mean_verified_score": 357.36,
       "mean_green_orbs": 3.893,
-      "mean_obstacle_passages": 14.02
+      "mean_obstacle_passages": 14
     },
     "other_openings": {
       "attempts": 191,
@@ -296,8 +296,8 @@
       "max": 7
     },
     "150-499": {
-      "attempts": 177,
-      "mean_collected_green_orbs": 3.503,
+      "attempts": 178,
+      "mean_collected_green_orbs": 3.506,
       "min": 2,
       "max": 10
     },
