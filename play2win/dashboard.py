@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import subprocess
 import sys
@@ -69,11 +70,16 @@ class Dashboard:
         self.shutdown_after_run = tk.BooleanVar(value=bool(config.get("shutdown_after_run", False)))
         self._run_deadline = None
         self._shutdown_due = False
+        self._applied_run_minutes = None
+        self._applied_shutdown_setting = None
+        self.run_limit_status_var = tk.StringVar(value="INACTIVE — no end time has been applied")
         self._score_window_refresh_at = 0.0
         self.algo_var = tk.StringVar(value="recurrent_ppo")
         self.train_steps = tk.IntVar(value=int(config.get("ai_training_timesteps", 8192)))
         self.training_var = tk.StringVar(value="idle")
         self._build()
+        self.run_minutes.trace_add("write", self._run_limit_controls_changed)
+        self.shutdown_after_run.trace_add("write", self._run_limit_controls_changed)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.root.after(70, self._poll)
         self.root.after(500, self._check_run_deadline)
@@ -163,12 +169,15 @@ class Dashboard:
         ttk.Label(limits, text="Delay between attempts (s)").grid(row=1, column=0, sticky="w")
         ttk.Spinbox(limits, from_=0, to=60, increment=.5, textvariable=self.delay, width=8,
                     command=self._save_limits).grid(row=1, column=1, sticky="e")
-        ttk.Button(limits, text="Apply", command=self._apply_run_options).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        ttk.Label(limits, text="End after (minutes; 0 = no time limit)").grid(row=3, column=0, sticky="w")
-        ttk.Spinbox(limits, from_=0, to=10080, increment=5, textvariable=self.run_minutes, width=8).grid(row=3, column=1, sticky="e")
+        ttk.Label(limits, text="End program after (minutes; 0 = no time limit)").grid(row=2, column=0, sticky="w")
+        ttk.Spinbox(limits, from_=0, to=10080, increment=5, textvariable=self.run_minutes, width=8).grid(row=2, column=1, sticky="e")
         ttk.Checkbutton(limits, text="Shut down this computer when timed run ends",
-                        variable=self.shutdown_after_run).grid(row=4, column=0, columnspan=2, sticky="w")
-        ttk.Button(limits, text="Cancel scheduled shutdown", command=self._cancel_shutdown).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+                        variable=self.shutdown_after_run).grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Button(limits, text="Apply end time", command=self._apply_run_options).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.run_limit_status_label = ttk.Label(limits, textvariable=self.run_limit_status_var,
+                                                wraplength=290, justify="left")
+        self.run_limit_status_label.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Button(limits, text="Cancel pending Windows shutdown", command=self._cancel_shutdown).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(3, 0))
 
         metrics = ttk.LabelFrame(frame, text="Current observation", padding=8); metrics.grid(row=10, column=0, sticky="ew", pady=4)
         self.metric_labels = {}
@@ -320,16 +329,62 @@ class Dashboard:
         self.runner.log("Runtime mode changed to %s", MODE_LABELS[mode])
 
     def _save_limits(self):
-        self.runner.config["max_attempts"] = max(0, self.max_attempts.get())
-        self.runner.config["attempt_delay_s"] = max(0, min(60, self.delay.get()))
-        self.config["run_duration_minutes"] = max(0, int(self.run_minutes.get()))
+        try:
+            max_attempts = max(0, int(self.max_attempts.get()))
+            delay = max(0, min(60, float(self.delay.get())))
+            run_duration = max(0, int(self.run_minutes.get()))
+        except (tk.TclError, TypeError, ValueError):
+            messagebox.showerror("Invalid run limit", "Enter a whole number of minutes (0 means no time limit).",
+                                 parent=self.root)
+            return False
+        self.runner.config["max_attempts"] = max_attempts
+        self.runner.config["attempt_delay_s"] = delay
+        self.config["run_duration_minutes"] = run_duration
         self.config["shutdown_after_run"] = bool(self.shutdown_after_run.get())
         (ROOT / "config.json").write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+        return True
+
+    def _run_limit_controls_changed(self, *_):
+        self._refresh_run_limit_status()
+
+    def _refresh_run_limit_status(self):
+        if self._applied_run_minutes is None:
+            active = False
+            applied_minutes = 0
+        else:
+            applied_minutes = self._applied_run_minutes
+            active = self._run_deadline is not None
+        try:
+            selected_minutes = int(self.run_minutes.get())
+        except (tk.TclError, ValueError):
+            selected_minutes = -1
+        pending = (selected_minutes != applied_minutes or
+                   bool(self.shutdown_after_run.get()) != bool(self._applied_shutdown_setting))
+        if active:
+            remaining = max(0, int(self._run_deadline - time.monotonic()))
+            end_time = datetime.datetime.now().astimezone() + datetime.timedelta(seconds=remaining)
+            hours, remainder = divmod(remaining, 3600)
+            minutes = remainder // 60
+            shutdown_text = "PC shutdown enabled" if self._applied_shutdown_setting else "PC stays on"
+            text = f"ACTIVE — ends at {end_time:%H:%M} (in {hours}h {minutes:02d}m); {shutdown_text}."
+            color = "#16723c"
+        else:
+            text = "INACTIVE — no end time is applied; the program will keep running."
+            color = "#555555"
+        if pending:
+            text += " Settings changed; press Apply end time to use them."
+            color = "#a05a00"
+        self.run_limit_status_var.set(text)
+        if hasattr(self, "run_limit_status_label"):
+            self.run_limit_status_label.configure(foreground=color)
 
     def _apply_run_options(self):
-        self._save_limits()
+        if not self._save_limits():
+            return
         minutes = max(0, int(self.run_minutes.get()))
         self._run_deadline = time.monotonic() + minutes * 60 if minutes else None
+        self._applied_run_minutes = minutes
+        self._applied_shutdown_setting = bool(self.shutdown_after_run.get())
         self._shutdown_due = False
         if minutes:
             shutdown_text = "; computer shuts down at expiry" if self.shutdown_after_run.get() else "; computer stays on"
@@ -338,6 +393,7 @@ class Dashboard:
         else:
             self.status_var.set("Applied: no run time limit; computer will stay on")
             self.runner.log("Run time limit cleared")
+        self._refresh_run_limit_status()
 
     def _set_authorization(self):
         value = bool(self.auth_var.get())
@@ -360,7 +416,8 @@ class Dashboard:
                                           foreground="#b03030" if "ONLY" in text or "DISABLED" in text else "#1a7f37")
 
     def _start(self):
-        self._save_limits()
+        if not self._save_limits():
+            return
         mode = MODE_KEYS.get(self.mode_var.get(), "automation")
         if mode == "ai" and not self.runner.learned_policy:
             messagebox.showerror(
@@ -381,6 +438,7 @@ class Dashboard:
             self.status_var.set("Time limit reached; finishing current attempt and stopping")
             self.runner.log("Run duration limit reached; stopping the agent")
             self.runner.stop()
+        self._refresh_run_limit_status()
         if self._shutdown_due and not self.runner.running:
             self._shutdown_due = False
             try:
