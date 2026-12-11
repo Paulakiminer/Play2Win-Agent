@@ -39,7 +39,7 @@ class ScrcpyCapture:
         try:
             # The WGC frame is BGRA; OpenCV consumes BGR. Copy because the
             # native frame buffer is reused as soon as the callback returns.
-            image = np.ascontiguousarray(frame.frame_buffer[:, :, :3]).copy()
+            image = frame.frame_buffer[:, :, :3].copy(order="C")
             item = (image, time.perf_counter())
             try:
                 self.frames.put_nowait(item)
