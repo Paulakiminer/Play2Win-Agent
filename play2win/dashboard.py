@@ -386,7 +386,8 @@ class Dashboard:
             try:
                 result = subprocess.run(["shutdown.exe", "/s", "/t", "60", "/c",
                                          "Play2Win timed run finished. Shutdown in 60 seconds; run shutdown /a to cancel."],
-                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8)
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 if result.returncode:
                     raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"shutdown.exe exited {result.returncode}")
                 self.runner.log("Timed run ended; Windows shutdown scheduled with 60-second cancellation window")
@@ -402,7 +403,8 @@ class Dashboard:
 
     def _cancel_shutdown(self):
         try:
-            subprocess.run(["shutdown.exe", "/a"], check=False, capture_output=True, timeout=5)
+            subprocess.run(["shutdown.exe", "/a"], check=False, capture_output=True, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.status_var.set("Pending Windows shutdown cancelled (if one was scheduled)")
         except Exception as exc:
             messagebox.showerror("Shutdown cancel failed", str(exc), parent=self.root)
@@ -426,7 +428,7 @@ class Dashboard:
             [sys.executable, "-m", "play2win.main", "--mode", "train",
              "--algorithm", algorithm, "--timesteps", str(steps)],
             cwd=str(ROOT), stdout=self._train_log, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.training_var.set(f"training {algorithm} for {steps} steps (log: logs/{log_path.name})")
         self.runner.log("Started %s simulator training for %d steps", algorithm, steps)
 

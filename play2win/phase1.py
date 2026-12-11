@@ -18,6 +18,7 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[1]
+NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 from .main_config import load_config
 
 
@@ -46,7 +47,8 @@ def resolve_tool(name: str, configured: str = "") -> str:
 
 
 def run_checked(args: list[str], timeout: float = 15) -> str:
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                            creationflags=NO_CONSOLE)
     if result.returncode:
         message = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(args)}\n{message}")
@@ -173,7 +175,8 @@ def run() -> int:
     ]
     if serial:
         mirror_args += ["--serial", serial]
-    mirror = subprocess.Popen(mirror_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    mirror = subprocess.Popen(mirror_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=NO_CONSOLE)
     print("Starting live feed. Press Q or Esc in the feed window to stop.")
 
     title_bar = "Play2Win Phase 1 | Live phone feed | Q/Esc to close"

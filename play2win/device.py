@@ -8,7 +8,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from .phase1 import check_device, resolve_tool, run_checked
+from .phase1 import NO_CONSOLE, check_device, resolve_tool, run_checked
 
 
 @dataclass
@@ -67,6 +67,7 @@ class AndroidDevice:
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            creationflags=NO_CONSOLE,
         )
         return self._shell
 
@@ -203,7 +204,8 @@ class AndroidDevice:
 
     def screenshot(self) -> bytes:
         command = [self.adb, "-s", self.serial or check_device(self.adb, self.config.get("device_serial", "")), "exec-out", "screencap", "-p"]
-        proc = subprocess.run(command, capture_output=True, timeout=5)
+        proc = subprocess.run(command, capture_output=True, timeout=5,
+                              creationflags=NO_CONSOLE)
         if proc.returncode or not proc.stdout.startswith(b"\x89PNG"):
             raise RuntimeError(f"ADB screenshot failed: {proc.stderr.decode(errors='replace')}")
         return proc.stdout

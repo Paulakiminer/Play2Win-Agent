@@ -12,7 +12,7 @@ import cv2
 import mss
 import numpy as np
 
-from .phase1 import point_over_window, resolve_tool, window_client_rect, window_handle
+from .phase1 import NO_CONSOLE, point_over_window, resolve_tool, window_client_rect, window_handle
 
 HWND_TOPMOST = -1
 SWP_NOMOVE = 0x0002
@@ -51,7 +51,8 @@ class ScrcpyCapture:
         args += ["--window-x", str(desired_x), "--window-y", str(self.config.get("scrcpy_window_y", 0))]
         if self.device.serial:
             args += ["--serial", self.device.serial]
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=NO_CONSOLE)
         self.capture = mss.MSS()
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
