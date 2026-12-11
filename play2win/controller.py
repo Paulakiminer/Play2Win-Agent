@@ -82,8 +82,11 @@ class PredictiveController:
 
     def decide(self, scene: Scene, frame_height: int, now: float | None = None) -> Decision:
         now = now if now is not None else time.perf_counter()
-        if scene.state != ScreenState.PLAYING or scene.player is None:
+        if scene.state != ScreenState.PLAYING:
             return Decision(reason=f"state={scene.state.value}")
+
+        if scene.player is None:
+            return self._decide_during_detection_dropout(frame_height, now)
 
         h = max(1, frame_height)
         y_norm = scene.player[1] / h
@@ -223,6 +226,69 @@ class PredictiveController:
             tap, reason, risk, best_path, reference_y,
             {"target_y": self.params.target_y, "safety_margin": self.params.safety_margin,
              "tap_cooldown": self.params.tap_cooldown},
+        )
+
+    def _decide_during_detection_dropout(self, frame_height: int, now: float) -> Decision:
+        """Use a short physics projection to rescue a falling craft during CV loss.
+
+        This path is deliberately bounded: it only acts for a brief interval
+        after the last measured player position and only taps when the
+        projected trajectory reaches the bottom danger band. It cannot turn
+        into a fixed-rate tap macro or continue on stale state indefinitely.
+        """
+        motion = self.physics.state
+        if motion.position is None or motion.last_update is None:
+            return Decision(reason="player detection lost; waiting for a measured trajectory")
+        elapsed = now - motion.last_update
+        if elapsed < 0 or elapsed > 0.65:
+            return Decision(reason="player detection lost; trajectory is too stale for safe control")
+
+        h = max(1.0, float(frame_height or self.physics.frame_height))
+        lead = max(0.10, self.physics.tap_latency_s + 0.065)
+        tap_offsets: tuple[float, ...] = ()
+        # If a tap was already sent after the last measured frame, account for
+        # its delayed velocity reset so we do not reflexively double-tap.
+        if self.last_tap > motion.last_update:
+            tap_offsets = (max(0.0, self.last_tap - motion.last_update),)
+
+        projected_now = self.physics.predict(elapsed, tap_offsets)
+        projected_ahead = self.physics.predict(elapsed + lead, tap_offsets)
+        if projected_now is None or projected_ahead is None:
+            return Decision(reason="player detection lost; trajectory unavailable")
+
+        current_y = projected_now / h
+        future_y = projected_ahead / h
+        # Avoid taps when the player is still safely rising. The projection
+        # itself includes any pending tap reset above.
+        falling = motion.velocity + self.physics.gravity_norm * h * elapsed > 0
+        danger = current_y >= 0.93 or (falling and future_y >= 0.955)
+        self.tap_times = [t for t in self.tap_times if now - t < 1.0]
+        cooldown = max(0.09, min(0.22, self.params.tap_cooldown))
+        allowed = now - self.last_tap >= cooldown and len(self.tap_times) < self.params.max_taps_per_second
+        if danger and allowed:
+            self.last_tap = now
+            self.tap_times.append(now)
+            self.taps_total += 1
+            self.physics.note_tap(now)
+            self.last_reason = "player detection lost; predicted lower-bound rescue tap"
+            return Decision(
+                tap=True,
+                reason=self.last_reason,
+                risk=1.0,
+                predicted=[projected_now, projected_ahead],
+                target_y=h * 0.88,
+                parameters={"dropout_elapsed_s": elapsed, "projected_y": future_y},
+            )
+        reason = "player detection lost; tracking predicted trajectory"
+        if danger and not allowed:
+            reason = "player detection lost; rescue tap rate-limited"
+        self.last_reason = reason
+        return Decision(
+            reason=reason,
+            risk=min(1.0, max(0.0, (future_y - 0.90) * 10.0)),
+            predicted=[projected_now, projected_ahead],
+            target_y=h * 0.88,
+            parameters={"dropout_elapsed_s": elapsed, "projected_y": future_y},
         )
 
     def learn_after_attempt(self, duration: float, score: int, collisions: int) -> dict:

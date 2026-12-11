@@ -262,7 +262,10 @@ class Vision:
 
         # Craft detection: restricted to the real craft corridor [0.16w, 0.34w], excluding pillar blocks.
         if state == ScreenState.PLAYING or pause_visible:
-            y0, y1 = int(h * .06), int(h * .95)
+            # Search to the visible bottom edge. The old .95 cutoff lost a
+            # falling craft before it reached the controller's lower-boundary
+            # guard, which could leave automation waiting without tapping.
+            y0, y1 = int(h * .02), int(h * .995)
             x0, x1 = int(w * .15), int(w * .35)
             game_hsv = hsv[y0:y1, x0:x1]
             pink = cv2.inRange(game_hsv, np.array([142, 55, 70], np.uint8), np.array([179, 255, 255], np.uint8))
@@ -302,18 +305,15 @@ class Vision:
                 ys, xs = np.where(cv2.inRange(local, np.array([140, 65, 75], np.uint8), np.array([179, 255, 255], np.uint8)) > 0)
                 if len(xs) > 3:
                     scene.orientation = float(np.degrees(np.arctan2(np.cov(xs, ys)[0, 1], np.var(xs) + 1e-6)))
-        elif self.last_player and now_tick - self.last_player_time < .35 and state == ScreenState.PLAYING:
-            scene.player = self.last_player
-            scene.confidence = min(scene.confidence, .60)
-        elif pause_visible and state == ScreenState.PLAYING:
-            # Pause icon proves we are in live gameplay even during a brief occlusion/flash.
-            scene.player = self.last_player or (float(target_cx), float(h * 0.5))
+        elif state == ScreenState.PLAYING:
+            # Keep the live-game state and explicitly report the missing
+            # detection. Reusing the previous y (or inventing a center y)
+            # makes physics stale precisely when the craft is near a boundary.
+            # The controller can extrapolate briefly from the last measured
+            # motion and decide whether an emergency tap is warranted.
+            scene.debug["player_detection_lost"] = True
+            scene.debug["player_detection_age_s"] = max(0.0, now_tick - self.last_player_time) if self.last_player else None
             scene.confidence = min(scene.confidence, .40)
-
-        if state == ScreenState.PLAYING and scene.player is None:
-            scene.state = ScreenState.LOADING
-            scene.confidence = min(scene.confidence, .40)
-            return scene
 
         # Ranked collectibles (green shield shards, blue warp shards).
         if state == ScreenState.PLAYING:
