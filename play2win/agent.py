@@ -778,6 +778,14 @@ class AgentRunner:
                     decision=self.controller.decide(scene,h,ts,frame_width=w)
                     decision_context=self.trajectory_memory.features(
                         scene,self.physics,w,h,self.successful_passages)
+                    # Keep the controller's actual target and pickup choice
+                    # beside every recorded WAIT/TAP. This lets recent-run
+                    # analysis separate missed perception from unsafe routing.
+                    decision_context["decision_reason"]=decision.reason
+                    if decision.target_y is not None:
+                        decision_context["controller_target_y_norm"]=float(decision.target_y)/max(1,h)
+                    if decision.parameters:
+                        decision_context.update({f"controller_{k}":v for k,v in decision.parameters.items()})
                     if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
                         route=self.trajectory_memory.recommend(decision_context)
                         emergency=any(token in decision.reason.casefold() for token in

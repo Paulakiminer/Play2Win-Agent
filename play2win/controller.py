@@ -110,7 +110,6 @@ class PredictiveController:
             margin = max(margin, .048)
 
         jump_h = (v_tap * v_tap) / (2.0 * g)  # ~0.076 screen height per tap
-        baseline_reference_y = None
         if gap:
             gap_h = max(0.08, gap[1] - gap[0])
             margin = min(margin, max(.018, gap_h * .25))
@@ -130,7 +129,6 @@ class PredictiveController:
             safe_low = margin
             safe_high = 1.0 - margin
             reference_y = self.params.target_y + jump_h * 0.35
-        baseline_reference_y = reference_y
 
         # Estimate arrival and pillar crossing horizon.
         # Use the measured captured-frame width. Inferring screen width from
@@ -147,7 +145,7 @@ class PredictiveController:
 
         # Target safe green/blue orbs inside the safe corridor without risking wall contact.
         orb_target = None
-        if scene.orbs and scene.player:
+        if scene.orbs and scene.player and gap:
             candidates = []
             for orb in scene.orbs:
                 if orb.kind == "green" and scene.shields is not None and scene.shields >= 2:
@@ -172,15 +170,15 @@ class PredictiveController:
                     min_t = gap[0] + 0.025 + jump_h
                     max_t = gap[1] - 0.028
                     desired_trough = max(min_t, min(max_t, desired_trough)) if min_t <= max_t else reference_y
-                # Orb collection is secondary to surviving the gate. The
-                # previous controller always changed its height target for a
-                # visible orb even when that required a large course change.
-                # Only bias toward it when the required trough shift is small
-                # enough to stay on the already selected safe route.
-                max_orb_bias = max(.025, min(.05, jump_h * .40))
-                if abs(desired_trough - baseline_reference_y) <= max_orb_bias:
-                    orb_target = (eta_orb, desired_trough, orb_kind)
-                    reference_y = desired_trough
+                # Pursue a collectible when its whole approach stays in the
+                # measured opening. The former 0.025–0.05 screen-height cap
+                # ignored many visible orbs even when they were safely inside
+                # the gap; ranked data then showed almost no blue pickups and
+                # short runs. Clamp to the safe corridor and let the predicted
+                # trajectory and gate-crossing penalties reject unsafe taps.
+                desired_trough = max(safe_low, min(safe_high, desired_trough))
+                orb_target = (eta_orb, desired_trough, orb_kind)
+                reference_y = desired_trough
 
         # Compare tapping now vs waiting one reaction step (0.045s).
         tap_cost, tap_pts = self._simulate_policy(
@@ -269,7 +267,10 @@ class PredictiveController:
         return Decision(
             tap, reason, risk, best_path, reference_y,
             {"target_y": self.params.target_y, "safety_margin": self.params.safety_margin,
-             "tap_cooldown": self.params.tap_cooldown},
+             "tap_cooldown": self.params.tap_cooldown,
+             "orb_target_kind": orb_target[2] if orb_target else None,
+             "orb_target_y_norm": orb_target[1] if orb_target else None,
+             "orb_target_eta_s": orb_target[0] if orb_target else None},
         )
 
     def _decide_during_detection_dropout(self, frame_height: int, now: float) -> Decision:
