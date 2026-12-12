@@ -162,7 +162,12 @@ class Vision:
             # Check for purple "GO! GET READY!" banner before the craft spawns.
             go_roi = hsv[int(h * .40):int(h * .65), int(w * .20):int(w * .80)]
             go_purple = cv2.inRange(go_roi, np.array([128, 70, 70], np.uint8), np.array([165, 255, 255], np.uint8))
-            if np.count_nonzero(go_purple) / max(1, go_purple.size) > .03:
+            # The Ranked "GET READY" screen and its large purple 3/2/1
+            # countdown cover only about 1–2% of this region at the live
+            # capture size. The former 3% threshold misclassified them as
+            # PLAYING and opened attempts on the menu character. Active play
+            # is positively identified above by its orange pause control.
+            if np.count_nonzero(go_purple) / max(1, go_purple.size) > .01:
                 state, confidence = ScreenState.COUNTDOWN, .66
             else:
                 state, confidence = ScreenState.PLAYING, .35
