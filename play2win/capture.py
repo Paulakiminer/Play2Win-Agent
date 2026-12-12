@@ -8,6 +8,7 @@ phone continues running.
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import queue
 import subprocess
 import time
@@ -30,6 +31,7 @@ class ScrcpyCapture:
         self.title = config.get("scrcpy_window_title", "Play2Win Live Feed")
         self.rect: dict[str, int] | None = None
         self.hwnd: int | None = None
+        self.client_size: tuple[int, int] | None = None
         self._wgc: WindowsCapture | None = None
         self._wgc_control = None
 
@@ -40,6 +42,20 @@ class ScrcpyCapture:
             # The WGC frame is BGRA; OpenCV consumes BGR. Copy because the
             # native frame buffer is reused as soon as the callback returns.
             image = frame.frame_buffer[:, :, :3].copy(order="C")
+            if self.client_size:
+                client_w, client_h = self.client_size
+                frame_h, frame_w = image.shape[:2]
+                extra_w, extra_h = frame_w - client_w, frame_h - client_h
+                # WGC can return the HWND's non-client title bar and resize
+                # borders along with the scrcpy client. Those pixels shift all
+                # CV coordinates. Crop only when the deltas are small and the
+                # complete client area is present; otherwise preserve the
+                # frame and report its observed dimensions unchanged.
+                if (0 <= extra_w <= 16 and
+                        0 <= extra_h <= max(80, int(frame_h * 0.08))):
+                    left = extra_w // 2
+                    top = extra_h
+                    image = image[top:top + client_h, left:left + client_w]
             item = (image, time.perf_counter())
             try:
                 self.frames.put_nowait(item)
@@ -52,7 +68,8 @@ class ScrcpyCapture:
                     self.frames.put_nowait(item)
                 except queue.Full:
                     pass
-            self.rect = {"left": 0, "top": 0, "width": int(frame.width), "height": int(frame.height)}
+            frame_h, frame_w = image.shape[:2]
+            self.rect = {"left": 0, "top": 0, "width": int(frame_w), "height": int(frame_h)}
             self._last_error = None
         except Exception as exc:
             self._last_error = f"Windows window capture failed: {exc}"
@@ -90,9 +107,15 @@ class ScrcpyCapture:
             self.close()
             raise TimeoutError("scrcpy window handle did not appear")
 
+        client = ctypes.wintypes.RECT()
+        user32 = ctypes.windll.user32
+        if user32.GetClientRect(ctypes.c_void_p(self.hwnd), ctypes.byref(client)):
+            self.client_size = (int(client.right - client.left), int(client.bottom - client.top))
+        else:
+            self.client_size = None
+
         # Ensure it remains safely outside the desktop even if scrcpy ignores
         # the initial coordinates on this Windows build.
-        user32 = ctypes.windll.user32
         user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
                                         ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
         user32.SetWindowPos(ctypes.c_void_p(self.hwnd), None, x, y, 0, 0,
