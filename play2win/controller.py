@@ -110,6 +110,7 @@ class PredictiveController:
             margin = max(margin, .048)
 
         jump_h = (v_tap * v_tap) / (2.0 * g)  # ~0.076 screen height per tap
+        baseline_reference_y = None
         if gap:
             gap_h = max(0.08, gap[1] - gap[0])
             margin = min(margin, max(.018, gap_h * .25))
@@ -129,6 +130,7 @@ class PredictiveController:
             safe_low = margin
             safe_high = 1.0 - margin
             reference_y = self.params.target_y + jump_h * 0.35
+        baseline_reference_y = reference_y
 
         # Estimate arrival and pillar crossing horizon.
         # Use the measured captured-frame width. Inferring screen width from
@@ -170,8 +172,15 @@ class PredictiveController:
                     min_t = gap[0] + 0.025 + jump_h
                     max_t = gap[1] - 0.028
                     desired_trough = max(min_t, min(max_t, desired_trough)) if min_t <= max_t else reference_y
-                orb_target = (eta_orb, desired_trough, orb_kind)
-                reference_y = desired_trough
+                # Orb collection is secondary to surviving the gate. The
+                # previous controller always changed its height target for a
+                # visible orb even when that required a large course change.
+                # Only bias toward it when the required trough shift is small
+                # enough to stay on the already selected safe route.
+                max_orb_bias = max(.025, min(.05, jump_h * .40))
+                if abs(desired_trough - baseline_reference_y) <= max_orb_bias:
+                    orb_target = (eta_orb, desired_trough, orb_kind)
+                    reference_y = desired_trough
 
         # Compare tapping now vs waiting one reaction step (0.045s).
         tap_cost, tap_pts = self._simulate_policy(
