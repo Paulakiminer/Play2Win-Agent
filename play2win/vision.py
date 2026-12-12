@@ -296,17 +296,17 @@ class Vision:
 
         wall, pillar_mask = self._build_wall_masks(hsv)
 
-        # Craft x-position is not fixed: recent ranked frames place the ship
-        # near the left edge, while older runs kept it around one quarter of
-        # the viewport. Search the visible playfield and use the ship-sized
-        # magenta contour plus temporal y continuity instead of assuming one
-        # narrow x corridor.
+        # A phone screenshot and the verified 1,519-point run both place the
+        # ship near x=.25 of the game viewport. The old broad x search admitted
+        # unrelated magenta effects as the player (recorded x=4..254 in a
+        # 442px frame); keep x near the measured lane. Search the full play
+        # height so a falling ship remains visible to the rescue controller.
         if state == ScreenState.PLAYING or pause_visible:
             # Search to the visible bottom edge. The old .95 cutoff lost a
             # falling craft before it reached the controller's lower-boundary
             # guard, which could leave automation waiting without tapping.
             y0, y1 = int(h * .02), int(h * .995)
-            x0, x1 = 0, int(w * .62)
+            x0, x1 = 0, int(w * .42)
             game_hsv = hsv[y0:y1, x0:x1]
             pink = cv2.inRange(game_hsv, np.array([142, 55, 70], np.uint8), np.array([179, 255, 255], np.uint8))
             pink = cv2.bitwise_and(pink, cv2.bitwise_not(pillar_mask[y0:y1, x0:x1]))
@@ -325,12 +325,15 @@ class Vision:
             bx, by, bw, bh = cv2.boundingRect(c)
             cx = x0 + bx + bw / 2
             cy = y0 + by + bh / 2
+            x_low = max(w * .16, (self.last_player[0] - w * .10) if self.last_player else w * .16)
+            x_high = min(w * .34, (self.last_player[0] + w * .10) if self.last_player else w * .34)
             if (area >= max(12, w * h * .000025)
                     and bw >= max(4, int(w * .014)) and bh >= 2
                     and bw <= w * .16 and bh <= h * .06
-                    and w * .005 <= cx <= w * .58):
+                    and x_low <= cx <= x_high):
                 y_continuity = 0.0 if self.last_player is None else abs(cy - self.last_player[1]) * 0.25
-                score = area - abs(cx - target_cx) * 3.0 - y_continuity
+                x_continuity = 0.0 if self.last_player is None else abs(cx - self.last_player[0]) * 1.5
+                score = area - abs(cx - target_cx) * 3.0 - x_continuity - y_continuity
                 candidates.append((score, cx, cy, x0 + bx, y0 + by, bw, bh, area))
 
         if candidates:
