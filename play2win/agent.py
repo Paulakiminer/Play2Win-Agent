@@ -783,7 +783,10 @@ class AgentRunner:
                     # analysis separate missed perception from unsafe routing.
                     decision_context["decision_reason"]=decision.reason
                     if decision.target_y is not None:
-                        decision_context["controller_target_y_norm"]=float(decision.target_y)/max(1,h)
+                        target_y=float(decision.target_y)
+                        if "player detection lost" in decision.reason.casefold():
+                            target_y/=max(1,h)
+                        decision_context["controller_action_target_y_norm"]=target_y
                     if decision.parameters:
                         decision_context.update({f"controller_{k}":v for k,v in decision.parameters.items()})
                     if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
