@@ -221,7 +221,23 @@ class PredictiveController:
         top_limit = (gap[0] + 0.028) if gap else 0.08
         bot_limit = (gap[1] - 0.028) if gap else 0.90
         ceiling_danger = ((y_at_lat - guard_jump) < top_limit) and (y_react < bot_limit)
-        floor_emergency = (y_react + 0.03 * max(0.0, v_react) > bot_limit) or (y_norm > 0.90)
+        # A high y alone is not a reason to keep tapping: after a tap the
+        # craft may still be near the floor while already rising. Trigger a
+        # rescue only when the predicted motion is downward into the lower
+        # boundary. This avoids the recorded 8 taps/s burst at round start.
+        floor_emergency = (v_react > 0.0 and
+                           y_react + 0.03 * v_react > bot_limit - 0.012)
+        if floor_emergency:
+            rescue_cooldown = max(0.22, min(0.34, self.params.tap_cooldown * 2.5))
+            if now - self.last_tap < rescue_cooldown:
+                allowed = False
+        # Near the lower edge, don't stack another input immediately after an
+        # accepted tap while measured motion is upward. Give that tap time to
+        # lift the craft; otherwise a stale/high y can produce a rapid burst.
+        rising_after_rescue = (v_norm < -0.025 and y_norm > bot_limit - 0.08
+                               and 0.0 <= now - self.last_tap < 0.30)
+        if rising_after_rescue:
+            allowed = False
 
         tap = allowed and (floor_emergency or (not ceiling_danger and (need_lift or tap_cost + 0.35 < wait_cost)))
         best_cost = tap_cost if tap else wait_cost
@@ -267,7 +283,11 @@ class PredictiveController:
         if motion.position is None or motion.last_update is None:
             return Decision(reason="player detection lost; waiting for a measured trajectory")
         elapsed = now - motion.last_update
-        if elapsed < 0 or elapsed > 0.65:
+        # The old 0.65s cutoff made the agent go idle while the game still
+        # reported PLAYING. Recent traces show the player can stay undetected
+        # for seconds after reaching the bottom. Keep a bounded, predictive
+        # recovery window; stop once the state is too stale to trust.
+        if elapsed < 0 or elapsed > 1.50:
             return Decision(reason="player detection lost; trajectory is too stale for safe control")
 
         h = max(1.0, float(frame_height or self.physics.frame_height))
@@ -285,12 +305,24 @@ class PredictiveController:
 
         current_y = projected_now / h
         future_y = projected_ahead / h
-        # Avoid taps when the player is still safely rising. The projection
-        # itself includes any pending tap reset above.
-        falling = motion.velocity + self.physics.gravity_norm * h * elapsed > 0
-        danger = current_y >= 0.93 or (falling and future_y >= 0.955)
+        # Estimate velocity from the same trajectory used for position. In
+        # particular, account for an accepted tap since the last visible
+        # player frame; using the pre-tap velocity here caused repeated rescue
+        # taps while the craft was already rising.
+        g = self.physics.gravity_norm * h
+        velocity_now = motion.velocity + g * elapsed
+        if tap_offsets:
+            tap_effective_at = tap_offsets[-1] + self.physics.tap_latency_s
+            if elapsed >= tap_effective_at:
+                velocity_now = self.physics.tap_vel_norm * h + g * (elapsed - tap_effective_at)
+        velocity_ahead = velocity_now + g * lead
+        falling = velocity_ahead > 0.0
+        danger = ((current_y >= 0.90 and velocity_now > 0.0)
+                  or (falling and future_y >= 0.94))
         self.tap_times = [t for t in self.tap_times if now - t < 1.0]
-        cooldown = max(0.09, min(0.22, self.params.tap_cooldown))
+        # A rescue input needs time to affect the craft and produce a new
+        # trajectory observation. Keep it event-driven, at most about 3/s.
+        cooldown = max(0.24, min(0.36, self.params.tap_cooldown * 2.5))
         allowed = now - self.last_tap >= cooldown and len(self.tap_times) < self.params.max_taps_per_second
         if danger and allowed:
             self.last_reason = "player detection lost; predicted lower-bound rescue tap"
