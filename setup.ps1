@@ -107,7 +107,14 @@ if (-not $SkipDependencies) {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed. Review the pip error above and retry setup.ps1.' }
 }
 
-& $python -c 'from play2win.main_config import load_config; load_config(); print("Configuration and runtime folders are ready.")'
+$configPath = Join-Path $PSScriptRoot 'config.json'
+if (-not (Test-Path -LiteralPath $configPath)) {
+    $examplePath = Join-Path $PSScriptRoot 'config.example.json'
+    if (-not (Test-Path -LiteralPath $examplePath)) { throw 'config.example.json is missing.' }
+    Copy-Item -LiteralPath $examplePath -Destination $configPath
+    Write-Host 'Created local config.json from config.example.json.'
+}
+& $python -c "from play2win.main_config import load_config; load_config(); print('Configuration and runtime folders are ready.')"
 if ($LASTEXITCODE -ne 0) { throw 'App configuration bootstrap failed.' }
 
 Write-Host ''

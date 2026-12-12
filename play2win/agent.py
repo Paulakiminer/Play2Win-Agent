@@ -778,6 +778,16 @@ class AgentRunner:
                     decision=self.controller.decide(scene,h,ts,frame_width=w)
                     decision_context=self.trajectory_memory.features(
                         scene,self.physics,w,h,self.successful_passages)
+                    # Preserve the action target and orb choice beside each
+                    # recorded decision for later route and pickup analysis.
+                    decision_context["decision_reason"]=decision.reason
+                    if decision.target_y is not None:
+                        target_y=float(decision.target_y)
+                        if "player detection lost" in decision.reason.casefold():
+                            target_y/=max(1,h)
+                        decision_context["controller_action_target_y_norm"]=target_y
+                    if decision.parameters:
+                        decision_context.update({f"controller_{k}":v for k,v in decision.parameters.items()})
                     if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
                         route=self.trajectory_memory.recommend(decision_context)
                         emergency=any(token in decision.reason.casefold() for token in

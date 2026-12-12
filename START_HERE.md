@@ -1,60 +1,48 @@
 # Start Play2Win
 
-## One-time setup
+## First launch on Windows
 
-1. Connect and unlock the Redmi Note 9 Pro. Accept its USB debugging prompt.
-2. Open PowerShell in the project folder (the folder containing `config.json` and `.venv`).
-3. Check the connection:
-
-   ```powershell
-   adb devices -l
-   ```
-
-   The phone must show status `device`.
-
-4. Start the dashboard:
+1. Clone or download this private repository. Install **Python 3.13** with the Python Launcher (`py`) enabled.
+2. Connect and unlock the Android phone, enable USB debugging, and accept its authorization prompt.
+3. From PowerShell in the project folder, run the launcher:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m play2win.main --mode dashboard
+   .\Start-Play2Win.bat
    ```
 
-The dashboard opens Play2Win and captures its scrcpy feed off-screen through Windows Graphics Capture. No mirror overlay sits on top of your computer, so you can use other PC apps during automation. The dashboard's live preview is separate and can be hidden while collection continues. The standalone Phase 1 viewer is a visible preview. To install dependencies on a fresh setup:
+   On first launch it runs `setup.ps1`: creates `.venv`, installs `requirements.txt`, downloads the pinned scrcpy Windows build into `tools\scrcpy`, and uses ADB from `PATH` or offers to download Android Platform-Tools from Google. If it asks, type `YES` only if you accept Google's Android SDK terms. Setup creates the ignored local `config.json` from `config.example.json`.
+4. The dashboard opens. The example config does not send Ranked input by default (`ranked_automation_permitted=false`, `auto_start=false`). Click **START** and enable Ranked input only if the game rules authorize it.
 
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
+The app captures the scrcpy window off-screen through Windows Graphics Capture; it does not scan the desktop, and you do not need to keep a mirror overlay visible. The dashboard preview is optional.
 
-## Available commands
+## Subsequent launches
 
-Run these from the project folder:
+Double-click `Start-Play2Win.bat`, or run `.\start.ps1` from PowerShell in the project folder. To run the commands below directly, activate no shell environment; use the project interpreter:
 
 | Purpose | Command |
 | --- | --- |
-| Dashboard, current configured mode | `.\.venv\Scripts\python.exe -m play2win.main --mode dashboard` |
+| Integrated dashboard | `.\.venv\Scripts\python.exe -m play2win.main --mode dashboard` |
 | Automation mode | `.\.venv\Scripts\python.exe -m play2win.main --mode automation` |
 | Learned AI policy mode | `.\.venv\Scripts\python.exe -m play2win.main --mode ai` |
 | Recurrent PPO simulator training | `.\.venv\Scripts\python.exe -m play2win.main --mode train --algorithm recurrent_ppo --timesteps 16384` |
-| Benchmark PPO algorithms | `.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384` |
+| PPO/DQN benchmark | `.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384` |
 | Real-device on-policy training | `.\.venv\Scripts\python.exe -m play2win.main --mode online-train --timesteps 2048` |
 | Original Phase 1 live feed | `.\.venv\Scripts\python.exe -m play2win.phase1` |
 
-AI mode requires a loadable policy checkpoint. Simulator training is not real-phone training. Online training requires a working authorized environment and records real device transitions; it must not be reported as running unless gradient updates are logged.
+AI policy mode needs a policy checkpoint; the repository does not include a promoted gameplay policy. Simulator training is not real-phone training. Online training uses real transitions only when a permitted device mode is enabled. The trained score OCR model is included separately from the gameplay policy.
 
 ## Dashboard controls
 
 - **Mode** selects heuristic Automation or the loaded AI policy. The banner and active-policy field identify the selected controller.
 - **Start**, **Pause / Resume**, and **Stop** control the runner.
-- The live preview starts hidden. **Hide live video preview (keep stats)** removes the dashboard video widget and stops preview-frame updates. Phone capture, automation, and dashboard metrics continue; uncheck it to show the preview. The separate scrcpy capture source stays running.
-- **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to save the settings and update a run that is already active.
+- **Hide live video preview (keep stats)** hides only the dashboard preview; capture, automation and metrics continue.
+- **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to apply the schedule to an active run.
 - **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
-- Ranked score history labels distinguish verified points for the last 24 hours, verified points since this application launch, and unreadable or unverified scores.
-- Completed attempts without a retained screenshot are removed from the review queue and shown in the excluded count. Their records remain unverified and do not affect verified score totals.
+- The History tab labels verified score for the last 24 hours, since this program started, and unverified scores separately.
 
 ## Troubleshooting
 
-- If ADB reports `unauthorized` or `offline`, unlock the phone, accept the prompt, or reconnect USB.
-- Keep **Play2Win Live Feed** visible. The agent refuses frames when another window obscures the feed rather than processing unrelated desktop content.
-- A confirmed **No Active Contest** notice is dismissed through the detected OK button. If low-resolution capture misses that button, the agent uses the known centered OK-button position and records the recovery tap. Unknown dialogs remain untouched.
-- Check `logs\play2win.log` for device, popup, capture, and recovery errors.
+- If `adb devices -l` shows `unauthorized`, unlock the phone and accept its prompt. If it shows no device, reconnect USB and check USB debugging.
+- The capture window is intentionally off-screen; do not bring a scrcpy overlay over your desktop. For a blank feed, check ADB/device status and `logs\play2win.log` for capture initialization errors.
+- A confirmed **No Active Contest** notice is dismissed through the detected OK button. Unknown dialogs remain untouched.
+- For installation errors, rerun `setup.ps1` from the project folder and read the first reported PowerShell or pip error.
