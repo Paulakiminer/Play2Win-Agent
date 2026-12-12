@@ -170,7 +170,12 @@ class Vision:
             if np.count_nonzero(go_purple) / max(1, go_purple.size) > .01:
                 state, confidence = ScreenState.COUNTDOWN, .66
             else:
-                state, confidence = ScreenState.PLAYING, .35
+                # Do not promote an ambiguous background or the centered menu
+                # ship to live play. The game exposes its orange pause control
+                # during actual Ranked gameplay; until that positive cue (or a
+                # recognized countdown/menu state) appears, keep the frame
+                # non-actionable so the agent cannot spend taps on the intro.
+                state, confidence = ScreenState.UNKNOWN, .35
 
         self.frame_index += 1
         if not pause_visible:
