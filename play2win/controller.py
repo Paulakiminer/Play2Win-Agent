@@ -81,7 +81,8 @@ class PredictiveController:
             cost += 0.25 * abs(y - target_y)
         return cost, pts
 
-    def decide(self, scene: Scene, frame_height: int, now: float | None = None) -> Decision:
+    def decide(self, scene: Scene, frame_height: int, now: float | None = None,
+               frame_width: int | None = None) -> Decision:
         now = now if now is not None else time.perf_counter()
         if scene.state != ScreenState.PLAYING:
             return Decision(reason=f"state={scene.state.value}")
@@ -130,7 +131,10 @@ class PredictiveController:
             reference_y = self.params.target_y + jump_h * 0.35
 
         # Estimate arrival and pillar crossing horizon.
-        frame_w = max(1.0, float(scene.player[0]) / 0.249)
+        # Use the measured captured-frame width. Inferring screen width from
+        # player x breaks ETA/crossing decisions when vision detects the
+        # player near the edge or the camera/crop changes.
+        frame_w = max(1.0, float(frame_width if frame_width else h * 0.45))
         speed_norm = (scene.obstacle_speed / frame_w) if (scene.obstacle_speed and scene.obstacle_speed > 20) else 0.50
         dx_norm = ((scene.next_obstacle_x - scene.player[0]) / frame_w) if scene.next_obstacle_x is not None else 0.65
         crossing = dx_norm <= 0.16
@@ -138,7 +142,6 @@ class PredictiveController:
         if scene.next_obstacle_x is not None:
             eta = max(0.22, (max(0.0, dx_norm) + 0.14) / max(0.20, speed_norm))
             horizon = min(horizon, max(0.35, eta))
-        crossing_eta = max(0.0, dx_norm) / max(0.20, speed_norm)
 
         # Target safe green/blue orbs inside the safe corridor without risking wall contact.
         orb_target = None
@@ -180,10 +183,10 @@ class PredictiveController:
             horizon, reference_y, safe_low, safe_high
         )
 
-        # Score the actual gate-entry window explicitly. The trajectory
-        # rollout already handles continuous movement; this adds a stronger
-        # penalty if the predicted craft center is outside the opening when
-        # the leading edge and the rest of the gate reach the player.
+        # Match the crossing-window safety term from the controller snapshot
+        # nearest the verified 1,519 run. Evaluate the predicted center while
+        # the gate edge and body cross the player, not just the general horizon.
+        crossing_eta = max(0.0, dx_norm) / max(0.20, speed_norm)
         def gate_crossing_penalty(points: list[float]) -> float:
             if not gap or crossing_eta > horizon or len(points) < 2:
                 return 0.0

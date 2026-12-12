@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from logging.handlers import RotatingFileHandler
@@ -63,6 +64,10 @@ class AgentRunner:
         self._foreground_future_kind=None
         self._foreground_recovery_pending=False
         self._analytics_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-recent-analysis")
+        # Dashboard aggregates can scan a large observations table. Keep that
+        # work on a dedicated read-only connection and out of the control loop.
+        self._stats_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-dashboard-stats")
+        self._stats_future=None
         self._pattern_report_future=None
         self._attempts_since_pattern_report=0
         self._input_future=None
@@ -125,10 +130,13 @@ class AgentRunner:
         self._last_event_at=0.0
         self._unknown_since=None
         self._stats_cache={"attempts":0,"best_score":0,"average_score":0,"best_duration":0,"last_score":None}
+        self._collection_cache={}
         self._stats_updated=0.0
         self.manual_restart_event=threading.Event()
         self._last_revive_tap=0.0
         self._last_failed_tap=0.0
+        self._last_retry_tap=0.0
+        self._retry_pending=False
         self._last_ad_restart=0.0
         self._last_ad_close_tap=0.0
         self._ad_close_attempts=0
@@ -218,19 +226,73 @@ class AgentRunner:
         except Exception as exc:
             self.log("Recent pattern analysis failed: %s",exc)
 
+    def _read_dashboard_stats(self, include_observations:bool):
+        """Fetch dashboard aggregates without touching the live writer connection."""
+        db=sqlite3.connect(f"file:{self.store.path.resolve().as_posix()}?mode=ro",uri=True,timeout=2.0)
+        db.row_factory=sqlite3.Row
+        try:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA busy_timeout=2000")
+            mode=self.config.get("game_mode","ranked")
+            r=db.execute("SELECT COUNT(*) attempts,COALESCE(MAX(CASE WHEN score_verified=1 THEN score END),0) best,COALESCE(AVG(CASE WHEN score_verified=1 THEN score END),0) avg,COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) total_score,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN score ELSE 0 END),0) unverified_score_total,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN 1 ELSE 0 END),0) unverified_score_count,COALESCE(SUM(CASE WHEN score IS NULL THEN 1 ELSE 0 END),0) missing_score_count,COALESCE(MAX(duration_s),0) best_duration,COALESCE(SUM(green_orbs),0) green,COALESCE(SUM(blue_orbs),0) blue,COALESCE(SUM(collisions),0) collisions,COALESCE(SUM(successful_passages),0) passages FROM attempts WHERE status='complete' AND mode=?",(mode,)).fetchone()
+            last=db.execute("SELECT score,duration_s FROM attempts WHERE status='complete' AND mode=? AND score_verified=1 ORDER BY id DESC LIMIT 1",(mode,)).fetchone()
+            reviewable=db.execute("SELECT count(*) FROM attempts a WHERE a.status='complete' AND a.mode=? AND a.score_verified=0 AND NOT EXISTS (SELECT 1 FROM events e WHERE e.attempt_id=a.id AND e.kind='score_review_excluded_missing_screenshot')",(mode,)).fetchone()[0]
+            excluded=db.execute("SELECT count(DISTINCT a.id) FROM attempts a JOIN events e ON e.attempt_id=a.id WHERE a.status='complete' AND a.mode=? AND a.score_verified=0 AND e.kind='score_review_excluded_missing_screenshot'",(mode,)).fetchone()[0]
+            settings={row[0]:row[1] for row in db.execute("SELECT key,value FROM settings WHERE key='program_started_at'")}
+            started=float(json.loads(settings['program_started_at'])) if settings else time.time()
+            def period(start):
+                x=db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=?",(mode,start)).fetchone()
+                return {"score":int(x['score']),"attempts":int(x['n']),"missing_scores":int(x['missing'])}
+            now=time.time()
+            stats={"mode":mode,"attempts":r['attempts'],"best_score":r['best'],"total_score":r['total_score'],"last_24h":period(now-86400),"since_program_start":period(started),"program_started_at":started,"unverified_score_total":r['unverified_score_total'],"unverified_score_count":r['unverified_score_count'],"missing_score_count":r['missing_score_count'],"reviewable_score_count":int(reviewable),"excluded_missing_screenshot_count":int(excluded),"average_score":round(r['avg'],2),"best_duration":round(r['best_duration'],1),"last_score":last['score'] if last else None,"green_orbs":r['green'],"blue_orbs":r['blue'],"collisions":r['collisions'],"passages":r['passages']}
+            try:
+                tap=db.execute("SELECT count(*) chosen,sum(submitted_at is not null) submitted,sum(status='completed') completed,sum(status='skipped') skipped,sum(status='failed') failed,avg(case when status='completed' then latency_ms end) mean_latency_ms FROM tap_actions WHERE chosen_at>=?",(now-86400,)).fetchone()
+                tap_stats={"window_hours":24,"chosen":int(tap['chosen'] or 0),"submitted":int(tap['submitted'] or 0),"completed":int(tap['completed'] or 0),"skipped":int(tap['skipped'] or 0),"failed":int(tap['failed'] or 0),"mean_latency_ms":round(float(tap['mean_latency_ms'] or 0),2)}
+            except sqlite3.Error:
+                tap_stats=self._tap_stats_cache
+            try: transitions=int(db.execute("SELECT count(*) FROM rl_transitions_live").fetchone()[0])
+            except sqlite3.Error: transitions=0
+            collection=None
+            if include_observations:
+                try:
+                    # The historic count/average aggregate scans millions of rows.
+                    # Use indexed timestamp endpoints and a bounded recent sample;
+                    # obtain the exact count only in this background worker.
+                    row=db.execute("SELECT min(ts_capture) first_ts,max(ts_capture) last_ts FROM observations").fetchone()
+                    count=db.execute("SELECT count(*) FROM observations").fetchone()[0]
+                    sample=db.execute("SELECT avg(processing_ms) FROM (SELECT processing_ms FROM observations ORDER BY id DESC LIMIT 1000)").fetchone()[0]
+                    collection={"observation_frames":count,"observation_first_ts":row['first_ts'],"observation_last_ts":row['last_ts'],"observation_avg_ms":round(sample or 0,2)}
+                except sqlite3.Error: collection={}
+            return stats,tap_stats,transitions,collection
+        finally:
+            db.close()
+
     def _publish(self,update:dict):
         # A hidden dashboard preview should not enqueue video frames or force
         # the Tk side to resize/encode them. Capture and perception continue.
         if not getattr(self,"show_video_preview",True) and "frame" in update:
             update={key:value for key,value in update.items() if key!="frame"}
         now=time.monotonic()
-        # Avoid full-table observation statistics scans in the real-time loop.
-        # The dashboard can tolerate a five-second metrics refresh; the frame,
-        # perception and control path cannot tolerate repeated SQLite scans.
-        if hasattr(self,"store") and now-self._stats_updated>5.0:
-            self._stats_cache=self.store.stats(); self._stats_updated=now
-            self._collection_cache=self.store.observation_stats()
-            self._tap_stats_cache=self.store.tap_delivery_stats(24)
+        # Consume finished metrics jobs and schedule refreshes asynchronously.
+        # Never scan the observation history or issue SQLite queries here.
+        future=self._stats_future
+        if future is not None and future.done():
+            try:
+                stats,tap_stats,transitions,collection=future.result()
+                self._stats_cache=stats
+                self._tap_stats_cache=tap_stats
+                self._transition_count_cache=transitions
+                if collection is not None:
+                    self._collection_cache=collection
+                    self._collection_updated=now
+                self._stats_updated=now
+            except Exception as exc:
+                self.logger.warning("Dashboard metrics refresh failed: %s",exc)
+                self._stats_updated=now
+            self._stats_future=None
+        if hasattr(self,"store") and self._stats_future is None and now-self._stats_updated>10.0:
+            include_observations=now-getattr(self,"_collection_updated",0.0)>900.0
+            self._stats_future=self._stats_executor.submit(self._read_dashboard_stats,include_observations)
         if now-self._ai_cache_at>5.0:
             self._ai_cache=ai_status(); self._ai_cache_at=now
         update.update({"status":self.status,"stats":self._stats_cache,
@@ -253,7 +315,7 @@ class AgentRunner:
                                  if self.device.info else None),
                        "policy":self.learned_policy_name,
                        "policy_checkpoint":self.learned_policy_path,
-                       "transitions_collected":self.store.transition_count(),
+                       "transitions_collected":getattr(self,"_transition_count_cache",0),
                        "ai_status":self._ai_cache,
                        "attempt":self.completed+1 if self.running else self.completed})
         try:
@@ -713,7 +775,7 @@ class AgentRunner:
                             self._prev_wall_x=scene.next_obstacle_x
                     self.current_scene=scene
                     stage_t=time.perf_counter()
-                    decision=self.controller.decide(scene,h,ts)
+                    decision=self.controller.decide(scene,h,ts,frame_width=w)
                     decision_context=self.trajectory_memory.features(
                         scene,self.physics,w,h,self.successful_passages)
                     if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
@@ -781,8 +843,10 @@ class AgentRunner:
                                 self._tap_menu()
                     elif scene.state==ScreenState.COUNTDOWN:
                         self.status="Ranked countdown"
+                        self._retry_pending=False
                         if self.attempt_id is None and scene.player is not None: self._open_attempt()
                     elif scene.state==ScreenState.PLAYING:
+                        self._retry_pending=False
                         if self.attempt_id is None and scene.player is not None:
                             self._open_attempt()
                         elif (self.attempt_id is None and self.automation_allowed and self._menu_tapped
@@ -853,8 +917,23 @@ class AgentRunner:
                         had_attempt=self.attempt_id is not None
                         if had_attempt:
                             self._finish_attempt(scene)
-                        if self.auto_restart and self.automation_allowed and not self.stop_event.is_set() and (had_attempt or not self._menu_tapped):
-                            self._restart()
+                        if self.auto_restart and self.automation_allowed and not self.stop_event.is_set():
+                            # Retry the completed run in place. Relaunch the app
+                            # only when the retry flow actually presents an ad.
+                            retry_now=time.monotonic()
+                            if not self._retry_pending or retry_now-self._last_retry_tap>=3.0:
+                                # On the 1080x2400 Redmi result screen the blue
+                                # Retry button is left of center (about x=.25,
+                                # y=.55). x=.50 hits Share; keep this measured
+                                # hitbox explicit and resolution independent.
+                                if self._submit_touch(.25,.55):
+                                    self._retry_pending=True
+                                    self._last_retry_tap=retry_now
+                                    self._menu_tapped=True
+                                    self._menu_tap_at=retry_now
+                                    self.store.event(None,"retry_tap","game-over retry button; app retained")
+                                    self.status="Retry selected; waiting for next Ranked attempt"
+                                    self.log("Selected Retry after attempt; keeping Play2Win open")
                     elif scene.state==ScreenState.AD:
                         # Do not relaunch immediately: a transient/full-screen
                         # interstitial often appears after Play Ranked and may
@@ -864,6 +943,13 @@ class AgentRunner:
                         # remains stuck after a bounded wait.
                         if not self.automation_allowed:
                             self.status="Ad detected; automatic recovery is disabled"
+                        elif self._retry_pending:
+                            # An ad appeared specifically after Retry; restart
+                            # the app only in that case, as requested.
+                            self._retry_pending=False
+                            self._last_ad_restart=time.monotonic()
+                            self.log("Ad shown after Retry; force-stopping and relaunching Play2Win")
+                            self._restart()
                         elif self._restart_in_progress:
                             self.status="Restarting game after an ad"
                         else:
@@ -960,5 +1046,6 @@ class AgentRunner:
         self._image_executor.shutdown(wait=True,cancel_futures=False)
         self._health_executor.shutdown(wait=True,cancel_futures=False)
         self._analytics_executor.shutdown(wait=True,cancel_futures=False)
+        self._stats_executor.shutdown(wait=True,cancel_futures=False)
         self.popup_monitor.close()
         self.store.close()
