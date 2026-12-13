@@ -356,7 +356,7 @@ class AttemptStore:
         """,(mode,)).fetchone()[0]
         now=time.time(); since=float(self.get_setting("program_started_at",now))
         def period(start):
-            x=self.db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=?",(mode,start)).fetchone()
+            x=self.db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=? AND ended_at<=?",(mode,start,now)).fetchone()
             return {"score":int(x["score"]),"attempts":int(x["n"]),"missing_scores":int(x["missing"])}
         return {"mode":mode,"attempts":r["attempts"],"best_score":r["best"],"total_score":r["total_score"],"last_24h":period(now-86400),"since_program_start":period(since),"program_started_at":since,"unverified_score_total":r["unverified_score_total"],"unverified_score_count":r["unverified_score_count"],"missing_score_count":r["missing_score_count"],"reviewable_score_count":int(reviewable),"excluded_missing_screenshot_count":int(excluded),"average_score":round(r["avg"],2),"best_duration":round(r["best_duration"],1),"last_score":last["score"] if last else None,"green_orbs":r["green"],"blue_orbs":r["blue"],"collisions":r["collisions"],"passages":r["passages"]}
 

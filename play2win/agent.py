@@ -52,10 +52,9 @@ class AgentRunner:
         self.store=AttemptStore(ROOT/config.get("database", "data/play2win.sqlite3"))
         self.trajectory_memory=TrajectoryMemory(self.store,hours=24)
         self._memory_attempts_since_refresh=0
-        # Keep the since-program-start score window stable across dashboard
-        # restarts and UI updates; initialize it only on a fresh database.
-        if self.store.get_setting("program_started_at") is None:
-            self.store.set_setting("program_started_at", time.time())
+        # This counter is scoped to the current application launch, not to the
+        # lifetime of the persistent SQLite database.
+        self.store.set_setting("program_started_at", time.time())
         self.device=AndroidDevice(config,self.log)
         self._input_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-adb-input")
         self._image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-image-writer")
@@ -240,10 +239,10 @@ class AgentRunner:
             excluded=db.execute("SELECT count(DISTINCT a.id) FROM attempts a JOIN events e ON e.attempt_id=a.id WHERE a.status='complete' AND a.mode=? AND a.score_verified=0 AND e.kind='score_review_excluded_missing_screenshot'",(mode,)).fetchone()[0]
             settings={row[0]:row[1] for row in db.execute("SELECT key,value FROM settings WHERE key='program_started_at'")}
             started=float(json.loads(settings['program_started_at'])) if settings else time.time()
-            def period(start):
-                x=db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=?",(mode,start)).fetchone()
-                return {"score":int(x['score']),"attempts":int(x['n']),"missing_scores":int(x['missing'])}
             now=time.time()
+            def period(start):
+                x=db.execute("SELECT COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) score,COALESCE(SUM(CASE WHEN score_verified=1 THEN 1 ELSE 0 END),0) n,COALESCE(SUM(CASE WHEN score IS NULL OR score_verified=0 THEN 1 ELSE 0 END),0) missing FROM attempts WHERE status='complete' AND mode=? AND ended_at>=? AND ended_at<=?",(mode,start,now)).fetchone()
+                return {"score":int(x['score']),"attempts":int(x['n']),"missing_scores":int(x['missing'])}
             stats={"mode":mode,"attempts":r['attempts'],"best_score":r['best'],"total_score":r['total_score'],"last_24h":period(now-86400),"since_program_start":period(started),"program_started_at":started,"unverified_score_total":r['unverified_score_total'],"unverified_score_count":r['unverified_score_count'],"missing_score_count":r['missing_score_count'],"reviewable_score_count":int(reviewable),"excluded_missing_screenshot_count":int(excluded),"average_score":round(r['avg'],2),"best_duration":round(r['best_duration'],1),"last_score":last['score'] if last else None,"green_orbs":r['green'],"blue_orbs":r['blue'],"collisions":r['collisions'],"passages":r['passages']}
             try:
                 tap=db.execute("SELECT count(*) chosen,sum(submitted_at is not null) submitted,sum(status='completed') completed,sum(status='skipped') skipped,sum(status='failed') failed,avg(case when status='completed' then latency_ms end) mean_latency_ms FROM tap_actions WHERE chosen_at>=?",(now-86400,)).fetchone()

@@ -271,7 +271,7 @@ class Dashboard:
         window.columnconfigure(0, weight=1)
         range_row = ttk.Frame(window)
         range_row.grid(row=0, column=0, sticky="ew")
-        ttk.Label(range_row, text="Scores from the last").pack(side="left")
+        ttk.Label(range_row, text="Ranked scores completed in the last").pack(side="left")
         saved_hours = self.runner.store.get_setting("score_window_hours", 8)
         try:
             saved_hours = min(720, max(1, int(saved_hours)))
@@ -953,11 +953,16 @@ class Dashboard:
             unit = "hour" if hours == 1 else "hours"
             self.score_window_label.configure(text=f"Verified Ranked points in the last {hours} {unit}: "
                                                     f"{result['verified_points']:,}")
+            window_start=datetime.datetime.fromtimestamp(result["window_start"]).astimezone()
+            window_end=datetime.datetime.fromtimestamp(result["window_end"]).astimezone()
+            start_label=window_start.strftime("%Y-%m-%d %H:%M:%S %Z")
+            end_label=window_end.strftime("%Y-%m-%d %H:%M:%S %Z")
             self.score_window_detail.configure(
-                text=(f"{result['verified_attempts']:,} verified completed attempts | "
+                text=(f"Window: {start_label} to {end_label} local time; attempts counted by completion time.\n"
+                      f"{result['verified_attempts']:,} verified completed attempts | "
                       f"{result['unverified_attempts']:,} unverified or unreadable scores | "
                       f"{result['completed_attempts']:,} completed attempts total. "
-                      "Only verified scores are included.")
+                      "Only verified scores are included; this is a total for the window, not an hourly rate.")
             )
             self._score_window_refresh_at = time.monotonic()
         except Exception as exc:
