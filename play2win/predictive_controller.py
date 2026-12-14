@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
-from .physics import PhysicsModel
-from .vision import Scene, ScreenState
+from .player_physics import PhysicsModel
+from .game_screen_vision import Scene, ScreenState
 
 
 @dataclass
@@ -31,7 +31,7 @@ class Decision:
 
 class PredictiveController:
     def __init__(self, physics: PhysicsModel, params: ControlParams | None = None):
-        self.physics = physics
+        self.player_physics = physics
         self.params = params or ControlParams()
         self.last_tap = 0.0
         self.tap_times: list[float] = []
@@ -92,11 +92,11 @@ class PredictiveController:
 
         h = max(1, frame_height)
         y_norm = scene.player[1] / h
-        motion = self.physics.state
+        motion = self.player_physics.state
         v_norm = motion.velocity / h
-        g = self.physics.gravity_norm
-        v_tap = self.physics.tap_vel_norm
-        latency = self.physics.tap_latency_s
+        g = self.player_physics.gravity_norm
+        v_tap = self.player_physics.tap_vel_norm
+        latency = self.player_physics.tap_latency_s
 
         cooldown = max(0.09, min(0.22, self.params.tap_cooldown))
         self.tap_times = [t for t in self.tap_times if now - t < 1.0]
@@ -283,7 +283,7 @@ class PredictiveController:
         projected trajectory reaches the bottom danger band. It cannot turn
         into a fixed-rate tap macro or continue on stale state indefinitely.
         """
-        motion = self.physics.state
+        motion = self.player_physics.state
         if motion.position is None or motion.last_update is None:
             return Decision(reason="player detection lost; waiting for a measured trajectory")
         elapsed = now - motion.last_update
@@ -294,16 +294,16 @@ class PredictiveController:
         if elapsed < 0 or elapsed > 1.50:
             return Decision(reason="player detection lost; trajectory is too stale for safe control")
 
-        h = max(1.0, float(frame_height or self.physics.frame_height))
-        lead = max(0.10, self.physics.tap_latency_s + 0.065)
+        h = max(1.0, float(frame_height or self.player_physics.frame_height))
+        lead = max(0.10, self.player_physics.tap_latency_s + 0.065)
         tap_offsets: tuple[float, ...] = ()
         # If a tap was already sent after the last measured frame, account for
         # its delayed velocity reset so we do not reflexively double-tap.
         if self.last_tap > motion.last_update:
             tap_offsets = (max(0.0, self.last_tap - motion.last_update),)
 
-        projected_now = self.physics.predict(elapsed, tap_offsets)
-        projected_ahead = self.physics.predict(elapsed + lead, tap_offsets)
+        projected_now = self.player_physics.predict(elapsed, tap_offsets)
+        projected_ahead = self.player_physics.predict(elapsed + lead, tap_offsets)
         if projected_now is None or projected_ahead is None:
             return Decision(reason="player detection lost; trajectory unavailable")
 
@@ -313,12 +313,12 @@ class PredictiveController:
         # particular, account for an accepted tap since the last visible
         # player frame; using the pre-tap velocity here caused repeated rescue
         # taps while the craft was already rising.
-        g = self.physics.gravity_norm * h
+        g = self.player_physics.gravity_norm * h
         velocity_now = motion.velocity + g * elapsed
         if tap_offsets:
-            tap_effective_at = tap_offsets[-1] + self.physics.tap_latency_s
+            tap_effective_at = tap_offsets[-1] + self.player_physics.tap_latency_s
             if elapsed >= tap_effective_at:
-                velocity_now = self.physics.tap_vel_norm * h + g * (elapsed - tap_effective_at)
+                velocity_now = self.player_physics.tap_vel_norm * h + g * (elapsed - tap_effective_at)
         velocity_ahead = velocity_now + g * lead
         falling = velocity_ahead > 0.0
         danger = ((current_y >= 0.90 and velocity_now > 0.0)
@@ -357,7 +357,7 @@ class PredictiveController:
         self.last_tap=t
         self.tap_times.append(t)
         self.taps_total+=1
-        self.physics.note_tap(t)
+        self.player_physics.note_tap(t)
 
     def cancel_tap(self,timestamp:float) -> None:
         """Revert a tap prediction if the device command failed."""
@@ -367,7 +367,7 @@ class PredictiveController:
         self.tap_times=[x for x in self.tap_times if abs(x-t)>1e-6]
         self.last_tap=self._previous_last_tap
         self.taps_total=max(0,self.taps_total-1)
-        self.physics.cancel_tap(t)
+        self.player_physics.cancel_tap(t)
 
     def learn_after_attempt(self, duration: float, score: int, collisions: int) -> dict:
         """Keep bounded telemetry without destabilizing calibrated physics."""

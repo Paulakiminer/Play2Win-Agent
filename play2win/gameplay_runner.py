@@ -15,17 +15,17 @@ from pathlib import Path
 
 import cv2
 
-from .capture import ScrcpyCapture
-from .authorization import ranked_input_allowed
-from .controller import PredictiveController
-from .device import AndroidDevice
-from .physics import PhysicsModel
-from .ocr import ScoreReader
-from .popups import PopupMonitor
-from .storage import AttemptStore
-from .vision import Scene, ScreenState, Vision
-from .trajectory_memory import TrajectoryMemory
-from .rl import PolicyWrapper, active_checkpoint, ai_status, scene_observation
+from .screen_capture import ScrcpyCapture
+from .ranked_play_authorization import ranked_input_allowed
+from .predictive_controller import PredictiveController
+from .android_device import AndroidDevice
+from .player_physics import PhysicsModel
+from .score_reader import ScoreReader
+from .popup_handler import PopupMonitor
+from .attempt_database import AttemptStore
+from .game_screen_vision import Scene, ScreenState, Vision
+from .route_memory import TrajectoryMemory
+from .reinforcement_learning import PolicyWrapper, active_checkpoint, ai_status, scene_observation
 
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -54,12 +54,12 @@ class AgentRunner:
         self.config["turn_screen_off"]=bool(self.store.get_setting(
             "scrcpy_screen_off",self.config.get("turn_screen_off",False)))
         self.launch_started_at=time.time()
-        self.trajectory_memory=TrajectoryMemory(self.store,hours=24)
+        self.route_memory=TrajectoryMemory(self.store,hours=24)
         self._memory_attempts_since_refresh=0
         # This counter is scoped to the current application launch, not to the
         # lifetime of the persistent SQLite database.
         self.store.set_setting("program_started_at", self.launch_started_at)
-        self.device=AndroidDevice(config,self.log)
+        self.android_device=AndroidDevice(config,self.log)
         self._input_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-adb-input")
         self._image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-image-writer")
         self._health_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-device-health")
@@ -80,9 +80,9 @@ class AgentRunner:
         self._last_control_decision_ts=0.0
         self._image_future=None
         self._input_busy_logged_at=0.0
-        self.physics=PhysicsModel()
+        self.player_physics=PhysicsModel()
         saved=self.store.get_setting("controller",{}) or {}
-        self.controller=PredictiveController(self.physics)
+        self.predictive_controller=PredictiveController(self.player_physics)
         self.learned_policy=None
         self.learned_policy_path=None
         self.learned_policy_name='Heuristic baseline (no checkpoint configured)'
@@ -90,15 +90,15 @@ class AgentRunner:
         self.reload_policy()
         for key in ("target_y","safety_margin","tap_cooldown","max_taps_per_second","horizon_s","orb_risk_budget"):
             if key in saved:
-                setattr(self.controller.params,key,saved[key])
-        self.controller.params.target_y=float(config.get("ranked_target_y",.52))
-        self.controller.params.safety_margin=float(config.get("ranked_safety_margin",.045))
-        self.controller.params.tap_cooldown=max(.09,min(.16,float(self.controller.params.tap_cooldown)))
-        self.controller.params.max_taps_per_second=max(8.0,float(self.controller.params.max_taps_per_second))
-        self.vision=Vision()
+                setattr(self.predictive_controller.params,key,saved[key])
+        self.predictive_controller.params.target_y=float(config.get("ranked_target_y",.52))
+        self.predictive_controller.params.safety_margin=float(config.get("ranked_safety_margin",.045))
+        self.predictive_controller.params.tap_cooldown=max(.09,min(.16,float(self.predictive_controller.params.tap_cooldown)))
+        self.predictive_controller.params.max_taps_per_second=max(8.0,float(self.predictive_controller.params.max_taps_per_second))
+        self.game_screen_vision=Vision()
         self.score_reader=ScoreReader()
         self.popup_monitor=PopupMonitor(ScoreReader())
-        self.capture=None
+        self.screen_capture=None
         self.worker=None
         self.stop_event=threading.Event()
         self.pause_event=threading.Event()
@@ -169,12 +169,12 @@ class AgentRunner:
                 self.store.tap_action_update(action_id,"completed",completed_at=time.time(),latency_ms=latency_s*1000)
             if latency_s>0 and action_id is not None:
                 observed=max(.02,min(.12,latency_s))
-                self.physics.tap_latency_s=.8*self.physics.tap_latency_s+.2*observed
+                self.player_physics.tap_latency_s=.8*self.player_physics.tap_latency_s+.2*observed
         except Exception as exc:
             if action_id is not None:
                 self.store.tap_action_update(action_id,"failed",completed_at=time.time(),error=str(exc))
             if chosen_mono is not None:
-                self.controller.cancel_tap(chosen_mono)
+                self.predictive_controller.cancel_tap(chosen_mono)
             self.log("ADB gameplay tap failed: %s",exc)
         finally:
             self._input_action_id=None
@@ -198,7 +198,7 @@ class AgentRunner:
             return False
         self._input_action_id=action_id
         self._input_action_chosen_mono=chosen_mono
-        self._input_future=self._input_executor.submit(self.device.touch,x,y)
+        self._input_future=self._input_executor.submit(self.android_device.touch,x,y)
         if action_id is not None:
             self.store.tap_action_update(action_id,"submitted",submitted_at=time.time())
         return True
@@ -218,7 +218,7 @@ class AgentRunner:
 
     def _refresh_recent_pattern_report(self):
         try:
-            from .pattern_analysis import analyze
+            from .obstacle_pattern_analysis import analyze
             report=analyze(self.store.path,since_hours=24)
             out=ROOT/"data"/"reports"/"obstacle_patterns_24h.json"
             out.parent.mkdir(parents=True,exist_ok=True)
@@ -307,15 +307,15 @@ class AgentRunner:
                        "state":self.current_scene.state.value if self.current_scene else "starting",
                        "player":self.current_scene.player if self.current_scene else None,
                        "current_score":self.current_scene.score if self.current_scene and self.current_scene.score is not None else None,
-                       "velocity":self.physics.state.velocity,"shields":self.current_scene.shields if self.current_scene else None,
+                       "velocity":self.player_physics.state.velocity,"shields":self.current_scene.shields if self.current_scene else None,
                        "risk":self.current_decision.risk if self.current_decision else None,
                        "decision":self.current_decision.reason if self.current_decision else "",
                        "attempt_seconds":(time.perf_counter()-self.attempt_started) if self.attempt_id else 0.0,
                        "passages":self.successful_passages,
                        "tap_delivery":self._tap_stats_cache,
-                       "trajectory_memory":{"examples":len(self.trajectory_memory.examples),"attempts":self.trajectory_memory.attempt_count},
-                       "device":(f'{self.device.info.model} {self.device.info.resolution[0]}x{self.device.info.resolution[1]}'
-                                 if self.device.info else None),
+                       "trajectory_memory":{"examples":len(self.route_memory.examples),"attempts":self.route_memory.attempt_count},
+                       "device":(f'{self.android_device.info.model} {self.android_device.info.resolution[0]}x{self.android_device.info.resolution[1]}'
+                                 if self.android_device.info else None),
                        "policy":self.learned_policy_name,
                        "policy_checkpoint":self.learned_policy_path,
                        "transitions_collected":getattr(self,"_transition_count_cache",0),
@@ -402,35 +402,35 @@ class AgentRunner:
         self.manual_restart_event.set()
 
     def _start_capture(self):
-        self.capture=ScrcpyCapture(self.config,self.device,self.log)
-        self.capture.start()
+        self.screen_capture=ScrcpyCapture(self.config,self.android_device,self.log)
+        self.screen_capture.start()
 
     def set_phone_screen_off(self, enabled: bool):
         """Use scrcpy -S while keeping game execution and mirror capture active."""
         enabled=bool(enabled)
         self.config["turn_screen_off"]=enabled
         self.store.set_setting("scrcpy_screen_off",enabled)
-        if not self.device.serial:
-            self.device.connect()
-        if self.capture is not None:
+        if not self.android_device.serial:
+            self.android_device.connect()
+        if self.screen_capture is not None:
             if not enabled:
-                self.device.wake_display()
-            self.capture.set_screen_off(enabled)
+                self.android_device.wake_display()
+            self.screen_capture.set_screen_off(enabled)
         elif enabled:
             # Persist the preference and sleep the panel now; the next scrcpy
             # launch will also carry -S so the mirror stays live while dark.
-            self.device.turn_screen_off()
+            self.android_device.turn_screen_off()
         else:
-            self.device.wake_display()
+            self.android_device.wake_display()
         self.log("Phone display %s for %s; game process is left running",
-                 "off (-S mirror active)" if enabled else "on",self.device.serial)
+                 "off (-S mirror active)" if enabled else "on",self.android_device.serial)
         return enabled
 
     def _open_attempt(self):
         if self.attempt_id is None:
             if self.learned_policy: self.learned_policy.reset()
             self.attempt_started=time.perf_counter()
-            params=vars(self.controller.params).copy()
+            params=vars(self.predictive_controller.params).copy()
             params["risk_model"]="geometric_clearance_v2"
             attempt_mode=self.config.get("game_mode","ranked")
             self.attempt_id=self.store.start_attempt(params,attempt_mode)
@@ -440,21 +440,21 @@ class AgentRunner:
             self._prev_shields=None; self._prev_blue_progress=None; self._prev_wall_x=None; self._current_pillar_counted=False
             self._shield_candidate=None; self._shield_candidate_count=0; self._stable_shields=None
             self._last_control_decision_ts=0.0
-            frame_h=float(self.capture.rect["height"]) if (self.capture and self.capture.rect) else 982.0
-            self.physics=PhysicsModel(frame_height=frame_h)
+            frame_h=float(self.screen_capture.rect["height"]) if (self.screen_capture and self.screen_capture.rect) else 982.0
+            self.player_physics=PhysicsModel(frame_height=frame_h)
             prior_physics=self.store.get_setting("physics_model",{}) or {}
             g_norm=prior_physics.get("gravity_norm")
             v_tap_norm=prior_physics.get("tap_vel_norm")
             if g_norm is not None and 1.35<=float(g_norm)<=1.95:
-                self.physics.gravity_norm=float(g_norm)
-                self.physics.gravity=self.physics.gravity_norm*frame_h
+                self.player_physics.gravity_norm=float(g_norm)
+                self.player_physics.gravity=self.player_physics.gravity_norm*frame_h
             if v_tap_norm is not None and -0.60<=float(v_tap_norm)<=-0.42:
-                self.physics.tap_vel_norm=float(v_tap_norm)
-                self.physics.tap_impulse=self.physics.tap_vel_norm*frame_h
-            self.controller.physics=self.physics
-            self.controller.last_tap=0.0
-            self.controller.tap_times.clear()
-            self.vision=Vision()
+                self.player_physics.tap_vel_norm=float(v_tap_norm)
+                self.player_physics.tap_impulse=self.player_physics.tap_vel_norm*frame_h
+            self.predictive_controller.player_physics=self.player_physics
+            self.predictive_controller.last_tap=0.0
+            self.predictive_controller.tap_times.clear()
+            self.game_screen_vision=Vision()
             self._menu_tapped=True
             self.log("Attempt %d started",self.attempt_id)
 
@@ -465,7 +465,7 @@ class AgentRunner:
         duration=time.perf_counter()-self.attempt_started
         if duration<2.0:
             self.store.finish_attempt(self.attempt_id,None,duration,self.attempt_max_speed,0,"stale_result",
-                                      vars(self.controller.params),status="interrupted")
+                                      vars(self.predictive_controller.params),status="interrupted")
             self.store.event(self.attempt_id,"stale_result_ignored",f"duration={duration:.2f}s")
             self.log("Ignored stale result screen after %.2fs",duration)
             self.attempt_id=None; self._menu_tapped=False
@@ -484,7 +484,7 @@ class AgentRunner:
             time.sleep(.3)
             for _ in range(6):
                 try:
-                    result_frame,_=self.capture.read()
+                    result_frame,_=self.screen_capture.read()
                     result_frames.append(result_frame)
                     time.sleep(.15)
                 except Exception as exc:
@@ -524,7 +524,7 @@ class AgentRunner:
                 result_image_path=str(image_path)
             else:
                 self.log("Could not save result screenshot for attempt %d",self.attempt_id)
-        params=vars(self.controller.params).copy()
+        params=vars(self.predictive_controller.params).copy()
         params["risk_model"]="geometric_clearance_v2"
         if reason=="game_over" and self.collisions==0:
             self.collisions=1
@@ -533,8 +533,8 @@ class AgentRunner:
                                   successful_passages=self.successful_passages,score_verified=score_verified,score_source=score_source,
                                   result_image_path=result_image_path)
         self._memory_attempts_since_refresh+=1
-        if self._memory_attempts_since_refresh>=3 or time.time()-self.trajectory_memory.last_refresh>180:
-            memory_report=self.trajectory_memory.refresh()
+        if self._memory_attempts_since_refresh>=3 or time.time()-self.route_memory.last_refresh>180:
+            memory_report=self.route_memory.refresh()
             self._memory_attempts_since_refresh=0
             self.log("Recent route memory refreshed: %d decisions from %d attempts",
                      memory_report["examples"],memory_report["attempts"])
@@ -543,10 +543,10 @@ class AgentRunner:
             if self._pattern_report_future is None or self._pattern_report_future.done():
                 self._pattern_report_future=self._analytics_executor.submit(self._refresh_recent_pattern_report)
                 self._attempts_since_pattern_report=0
-        reward=self.controller.learn_after_attempt(duration,score or 0,self.collisions) if status=="complete" else "skipped"
+        reward=self.predictive_controller.learn_after_attempt(duration,score or 0,self.collisions) if status=="complete" else "skipped"
         if status=="complete":
-            self.store.set_setting("controller",vars(self.controller.params))
-            self.store.set_setting("physics_model",self.physics.report())
+            self.store.set_setting("controller",vars(self.predictive_controller.params))
+            self.store.set_setting("physics_model",self.player_physics.report())
         self.store.event(self.attempt_id,"attempt_finished",f"duration={duration:.2f}; score={scene.score}; learning={reward}")
         if reason=="game_over": self.store.event(self.attempt_id,"death","game-over screen detected")
         self.log("Attempt %d ended after %.1fs (score=%s)",self.attempt_id,duration,score)
@@ -567,20 +567,20 @@ class AgentRunner:
         self.status="Restarting game"
         self.store.event(None,"restart_started","force-stop and relaunch")
         try:
-            self.device.force_stop()
+            self.android_device.force_stop()
             deadline=time.monotonic()+12
-            while time.monotonic()<deadline and self.device.is_running():
+            while time.monotonic()<deadline and self.android_device.is_running():
                 time.sleep(.25)
-            if self.device.is_running():
+            if self.android_device.is_running():
                 raise TimeoutError("Package still reports a process after force-stop")
-            self.device.launch()
+            self.android_device.launch()
             self._restart_due=time.monotonic()+2
             self._restart_timeout=time.monotonic()+45
             self.log("Game relaunched; waiting for menu to become ready")
         except Exception as exc:
             self.log("Restart error: %s",exc)
             try:
-                self.device.reconnect(); self.device.launch()
+                self.android_device.reconnect(); self.android_device.launch()
                 self._restart_due=time.monotonic()+3
                 self._restart_timeout=time.monotonic()+45
             except Exception as retry_exc:
@@ -629,10 +629,10 @@ class AgentRunner:
             info=None
             while not self.stop_event.is_set():
                 try:
-                    info=self.device.connect()
+                    info=self.android_device.connect()
                     self.log("Device ready: %s at %sx%s",info.model,*info.resolution)
                     self.status="Opening Play2Win"
-                    self.device.ensure_game_foreground(
+                    self.android_device.ensure_game_foreground(
                         force_restart=bool(self.config.get("restart_game_on_start",True)) and self.automation_allowed,
                         timeout=float(self.config.get("foreground_timeout_s",30)))
                     break
@@ -672,7 +672,7 @@ class AgentRunner:
                                 self._foreground_recovery_pending=True
                                 self.status="Returning to Play2Win"
                                 self.log("Play2Win left foreground; restoring it asynchronously")
-                                self._foreground_future=self._health_executor.submit(self.device.ensure_game_foreground,timeout=15)
+                                self._foreground_future=self._health_executor.submit(self.android_device.ensure_game_foreground,timeout=15)
                                 self._foreground_future_kind="recovery"
                             elif kind=="recovery":
                                 self._foreground_recovery_pending=False
@@ -686,12 +686,12 @@ class AgentRunner:
                     if self._foreground_future is None and now-last_foreground_check>=check_interval:
                         last_foreground_check=now
                         if self._foreground_recovery_pending:
-                            self._foreground_future=self._health_executor.submit(self.device.ensure_game_foreground,timeout=15)
+                            self._foreground_future=self._health_executor.submit(self.android_device.ensure_game_foreground,timeout=15)
                             self._foreground_future_kind="recovery"
                         else:
-                            self._foreground_future=self._health_executor.submit(self.device.foreground_package)
+                            self._foreground_future=self._health_executor.submit(self.android_device.foreground_package)
                             self._foreground_future_kind="check"
-                    stage_t=time.perf_counter(); frame,ts=self.capture.read()
+                    stage_t=time.perf_counter(); frame,ts=self.screen_capture.read()
                     stage_totals["capture"]+=(time.perf_counter()-stage_t)*1000
                     capture_age_s=max(0.0,time.perf_counter()-ts)
                     self.capture_age_ms=capture_age_s*1000.0
@@ -699,7 +699,7 @@ class AgentRunner:
                     self.frames+=1
                     self._last_raw_frame=frame
                     stage_t=time.perf_counter()
-                    scene=self.vision.observe(frame)
+                    scene=self.game_screen_vision.observe(frame)
                     stage_totals["vision"]+=(time.perf_counter()-stage_t)*1000
                     stage_t=time.perf_counter()
                     popup=self.popup_monitor.observe(frame,scene)
@@ -735,7 +735,7 @@ class AgentRunner:
                         self._open_attempt()
                     # Preserve every captured observation (including menus and
                     # popups); writes are buffered in SQLite for low latency.
-                    device_resolution=self.device.info.resolution if self.device.info else (w,h)
+                    device_resolution=self.android_device.info.resolution if self.android_device.info else (w,h)
                     image_path=None
                     sample_every=max(.2,float(self.config.get("observation_image_interval_s",1.0)))
                     mono=time.monotonic()
@@ -757,10 +757,10 @@ class AgentRunner:
                                 cv2.imwrite,str(image_path),frame,[int(cv2.IMWRITE_JPEG_QUALITY),82])
                             self._last_observation_image_at=mono; self._last_observation_image_state=scene.state
                     stage_t=time.perf_counter()
-                    self.store.observation(self.attempt_id,capture_wall_ts,frame.shape,scene,(time.perf_counter()-loop_start)*1000,device_resolution,self.physics.state,image_path)
+                    self.store.observation(self.attempt_id,capture_wall_ts,frame.shape,scene,(time.perf_counter()-loop_start)*1000,device_resolution,self.player_physics.state,image_path)
                     stage_totals["store"]+=(time.perf_counter()-stage_t)*1000
                     if scene.player:
-                        motion=self.physics.observe(scene.player[1],ts,frame_height=h)
+                        motion=self.player_physics.observe(scene.player[1],ts,frame_height=h)
                         self.attempt_max_speed=max(self.attempt_max_speed,abs(motion.velocity))
                     if self.attempt_id:
                         if self._prev_shields is not None and scene.shields is not None:
@@ -799,9 +799,9 @@ class AgentRunner:
                             self._prev_wall_x=scene.next_obstacle_x
                     self.current_scene=scene
                     stage_t=time.perf_counter()
-                    decision=self.controller.decide(scene,h,ts,frame_width=w)
-                    decision_context=self.trajectory_memory.features(
-                        scene,self.physics,w,h,self.successful_passages)
+                    decision=self.predictive_controller.decide(scene,h,ts,frame_width=w)
+                    decision_context=self.route_memory.features(
+                        scene,self.player_physics,w,h,self.successful_passages)
                     # Preserve the action target and orb choice beside each
                     # recorded decision for later route and pickup analysis.
                     decision_context["decision_reason"]=decision.reason
@@ -813,7 +813,7 @@ class AgentRunner:
                     if decision.parameters:
                         decision_context.update({f"controller_{k}":v for k,v in decision.parameters.items()})
                     if self.runtime_mode=="automation" and self.attempt_id is not None and decision_context:
-                        route=self.trajectory_memory.recommend(decision_context)
+                        route=self.route_memory.recommend(decision_context)
                         emergency=any(token in decision.reason.casefold() for token in
                                       ("boundary guard","rescue tap","upper wall guard"))
                         if route and not emergency:
@@ -828,7 +828,7 @@ class AgentRunner:
                                                  f"({route['confidence']:.0%}; {route['attempts']} attempts)")
                     if self.learned_policy and self.runtime_mode=='ai' and scene.state==ScreenState.PLAYING and scene.player:
                         try:
-                            policy_obs=scene_observation(scene,self.physics,w,h,self._last_policy_action if hasattr(self,'_last_policy_action') else 0)
+                            policy_obs=scene_observation(scene,self.player_physics,w,h,self._last_policy_action if hasattr(self,'_last_policy_action') else 0)
                             learned_action=self.learned_policy.predict(policy_obs)
                             decision.tap=bool(learned_action)
                             decision.reason=f"{self.learned_policy.algorithm} {('TAP' if learned_action else 'WAIT')} ({self.learned_policy.last_latency_ms:.1f} ms)"
@@ -853,14 +853,14 @@ class AgentRunner:
                             action_id=self.store.tap_action_chosen(self.attempt_id,time.time(),decision.reason,decision_context)
                         submitted=self._submit_touch(.50,.50,action_id=action_id,chosen_mono=ts)
                         if submitted:
-                            self.controller.register_tap(ts)
+                            self.predictive_controller.register_tap(ts)
                             self.attempt_taps+=1
                     input_pending=bool(self._input_future is not None and not self._input_future.done())
                     if self.attempt_id and (decision.tap or (not input_pending and ts-self._last_control_decision_ts>=.25)):
                         self.store.control_decision(self.attempt_id,time.time(),action,decision_context,action_id)
                         self._last_control_decision_ts=ts
                     if self.attempt_id and time.perf_counter()-self.last_store>.12:
-                        self.store.frame(self.attempt_id,scene,self.physics.state,action,decision.risk,(time.perf_counter()-loop_start)*1000)
+                        self.store.frame(self.attempt_id,scene,self.player_physics.state,action,decision.risk,(time.perf_counter()-loop_start)*1000)
                         self.last_store=time.perf_counter()
                     if scene.state!=ScreenState.UNKNOWN:
                         self._unknown_since=None
@@ -1020,7 +1020,7 @@ class AgentRunner:
                     self._last_state=scene.state
                     stage_t=time.perf_counter()
                     if self.frames % 2 == 0:
-                        overlay=(self.vision.annotate(frame,scene,decision.predicted)
+                        overlay=(self.game_screen_vision.annotate(frame,scene,decision.predicted)
                                  if self.debug and getattr(self,"show_video_preview",True) else frame)
                         self._publish({"frame":overlay,"scene":scene,"decision_obj":decision})
                     else:
@@ -1047,8 +1047,8 @@ class AgentRunner:
                     consecutive_errors+=1
                     self.log("Frame loop error (%d): %s",consecutive_errors,exc)
                     if consecutive_errors>=5:
-                        self.capture.close()
-                        self.device.reconnect()
+                        self.screen_capture.close()
+                        self.android_device.reconnect()
                         self._start_capture()
                         consecutive_errors=0
                     time.sleep(.1)
@@ -1059,11 +1059,11 @@ class AgentRunner:
             if self._input_future is not None:
                 try: self._input_future.result(timeout=3)
                 except Exception as exc: self.logger.warning("Pending ADB input did not finish cleanly: %s",exc)
-            if self.capture:
-                self.capture.close()
-            self.device.close()
+            if self.screen_capture:
+                self.screen_capture.close()
+            self.android_device.close()
             if self.attempt_id:
-                self.store.finish_attempt(self.attempt_id,None,time.perf_counter()-self.attempt_started,self.attempt_max_speed,0,"stopped",vars(self.controller.params),"interrupted")
+                self.store.finish_attempt(self.attempt_id,None,time.perf_counter()-self.attempt_started,self.attempt_max_speed,0,"stopped",vars(self.predictive_controller.params),"interrupted")
                 self.attempt_id=None
             self.store.db.commit()
             self.store.flush_observations()

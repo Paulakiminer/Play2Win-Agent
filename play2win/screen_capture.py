@@ -17,13 +17,13 @@ import time
 import numpy as np
 from windows_capture import WindowsCapture
 
-from .phase1 import NO_CONSOLE, resolve_tool, window_handle
+from .phase_one_live_feed import NO_CONSOLE, resolve_tool, window_handle
 
 
 class ScrcpyCapture:
     def __init__(self, config: dict, device, log=None):
         self.config = config
-        self.device = device
+        self.android_device = device
         self.log = log or (lambda *_: None)
         self.proc: subprocess.Popen | None = None
         self.frames: queue.Queue = queue.Queue(maxsize=1)
@@ -101,8 +101,8 @@ class ScrcpyCapture:
             args.append("--turn-screen-off")
         else:
             args.append("--stay-awake")
-        if self.device.serial:
-            args += ["--serial", self.device.serial]
+        if self.android_device.serial:
+            args += ["--serial", self.android_device.serial]
         self._stop = False
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      creationflags=NO_CONSOLE)

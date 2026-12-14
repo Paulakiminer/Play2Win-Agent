@@ -14,9 +14,9 @@ def load_config() -> dict:
 
 
 def run_training(args) -> None:
-    from .train_rl import main as train_main
+    from .train_reinforcement_learning import main as train_main
     argv = sys.argv[:]
-    sys.argv = ["play2win.train_rl", "--algorithm", args.algorithm, "--timesteps", str(args.timesteps),
+    sys.argv = ["play2win.train_reinforcement_learning", "--algorithm", args.algorithm, "--timesteps", str(args.timesteps),
                 "--seed", str(args.seed), "--episodes", str(args.episodes)]
     if args.resume:
         sys.argv += ["--resume", args.resume]
@@ -32,7 +32,7 @@ def run_training(args) -> None:
 
 def run_dashboard(runtime_mode: str) -> None:
     from .dashboard import launch
-    from .instance import InstanceGuard
+    from .single_process_guard import InstanceGuard
     config = load_config()
     config["runtime_mode"] = runtime_mode
     guard = InstanceGuard(ROOT)
@@ -67,10 +67,10 @@ def main() -> None:
     if args.mode == "train":
         run_training(args)
     elif args.mode == "online-train":
-        from .online_training import run
+        from .online_device_training import run
         print(run(total_timesteps=args.timesteps, resume=args.resume, algorithm=args.algorithm))
     elif args.mode == "export":
-        from .storage import export_observation_dataset_readonly
+        from .attempt_database import export_observation_dataset_readonly
         config = load_config()
         print(export_observation_dataset_readonly(ROOT / config.get("database", "data/play2win.sqlite3"), args.out))
     elif args.mode == "ai":

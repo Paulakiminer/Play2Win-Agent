@@ -132,6 +132,6 @@ def build_model(algorithm,env,config=None,seed=17,device='auto'):
 
 def train(algorithm,env,total_timesteps,config=None,resume=None,run_name=None):
     """Train in the calibrated simulator via the single shared training path."""
-    from .train_rl import run_training
+    from .train_reinforcement_learning import run_training
     result,_=run_training(algorithm,total_timesteps,resume=resume)
     return result

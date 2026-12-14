@@ -135,7 +135,7 @@ class CalibratedRunnerEnv(gym.Env):
         super().__init__()
         self.p = calibration
         self.max_steps = max_steps
-        from .rl import OBSERVATION_HIGH, OBSERVATION_LOW
+        from .reinforcement_learning import OBSERVATION_HIGH, OBSERVATION_LOW
         self.observation_space = spaces.Box(OBSERVATION_LOW, OBSERVATION_HIGH, dtype=np.float32)
         self.action_space = spaces.Discrete(2)
         fw = float(calibration.get('frame_w') or DEFAULT_FRAME_W)

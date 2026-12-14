@@ -3,9 +3,9 @@
 Status is evidence-based. Simulator training is not real-phone performance.
 
 ## Both programs preserved
-- [x] Original automation pipeline kept: `device.py`, `capture.py`, `vision.py`, `popups.py`, `physics.py`, `controller.py`, `agent.py`, `storage.py`.
-- [x] Original Phase 1 live feed kept: `python -m play2win.phase1`.
-- [x] AI system kept: `simulator.py`, `rl.py`, `train_rl.py`, `device_env.py`, `online_training.py`.
+- [x] Original automation pipeline kept: `android_device.py`, `screen_capture.py`, `game_screen_vision.py`, `popup_handler.py`, `player_physics.py`, `predictive_controller.py`, `gameplay_runner.py`, `attempt_database.py`.
+- [x] Original Phase 1 live feed kept: `python -m play2win.phase_one_live_feed`.
+- [x] AI system kept: `game_simulator.py`, `reinforcement_learning.py`, `train_reinforcement_learning.py`, `android_game_environment.py`, `online_device_training.py`.
 - [x] Existing database, observations, result screenshots, OCR samples and checkpoints left in place.
 
 ## Automation

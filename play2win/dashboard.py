@@ -17,11 +17,11 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 
 import cv2
 
-from .agent import AgentRunner
-from .authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
-from .device import AndroidDevice, online_devices
-from .phase1 import resolve_tool
-from .storage import AttemptStore
+from .gameplay_runner import AgentRunner
+from .ranked_play_authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
+from .android_device import AndroidDevice, online_devices
+from .phase_one_live_feed import resolve_tool
+from .attempt_database import AttemptStore
 
 ROOT = Path(__file__).resolve().parents[1]
 MODE_LABELS = {"automation": "Automation (Ranked)", "ai": "AI (Ranked, learned policy)"}
@@ -155,7 +155,7 @@ class Dashboard:
     def _device_label(self, index):
         runner = self.runners[index]
         serial = runner.config.get("device_serial") or "auto"
-        model = runner.device.info.model if runner.device.info else "Android"
+        model = runner.android_device.info.model if runner.android_device.info else "Android"
         return f"{model} — {serial}"
 
     def _add_runner(self, serial, index=None):
@@ -334,7 +334,7 @@ class Dashboard:
         runner = item.get("_runner")
         if runner is not None:
             return runner.score_reader
-        from .ocr import ScoreReader
+        from .score_reader import ScoreReader
         return ScoreReader()
 
     def _log_score_review(self, item, message, *args):
@@ -446,7 +446,7 @@ class Dashboard:
             self.runner.set_phone_screen_off(turn_off)
             self._update_screen_button()
             state="off (-S mirror remains active)" if turn_off else "on"
-            self.status_var.set(f"{self.runner.device.serial}: screen {state}; game continues")
+            self.status_var.set(f"{self.runner.android_device.serial}: screen {state}; game continues")
         except Exception as exc:
             self.runner.log("Screen-off request failed: %s", exc)
             messagebox.showerror("Could not change phone display", str(exc), parent=self.root)
@@ -477,7 +477,7 @@ class Dashboard:
                 # the same SQLite database twice.
                 runner = self.runners[0]
                 runner.config["device_serial"] = serial
-                runner.device.config["device_serial"] = serial
+                runner.android_device.config["device_serial"] = serial
                 runner.config["scrcpy_window_title"] = f"Play2Win Live Feed [{serial}]"
                 runner.device_serial = serial
                 self.device_serials[0] = serial
@@ -836,7 +836,7 @@ class Dashboard:
     def _mode_changed(self, event=None):
         """Apply a mode the user picks, including while the agent is running."""
         mode = MODE_KEYS.get(self.mode_var.get(), "automation")
-        missing_policy = [r.device.serial or r.config.get("device_serial", "?") for r in self.runners
+        missing_policy = [r.android_device.serial or r.config.get("device_serial", "?") for r in self.runners
                           if mode == "ai" and not r.learned_policy]
         if missing_policy:
             messagebox.showwarning(
@@ -969,7 +969,7 @@ class Dashboard:
         if not self._save_limits():
             return
         mode = MODE_KEYS.get(self.mode_var.get(), "automation")
-        missing_policy = [r.device.serial or r.config.get("device_serial", "?") for r in self.runners
+        missing_policy = [r.android_device.serial or r.config.get("device_serial", "?") for r in self.runners
                           if mode == "ai" and not r.learned_policy]
         if missing_policy:
             messagebox.showerror(
@@ -1029,8 +1029,8 @@ class Dashboard:
         failures = []
         for serial in serials:
             runner = next((r for r in self.runners
-                           if (r.device.serial or r.config.get("device_serial")) == serial), None)
-            device = runner.device if runner is not None else AndroidDevice(
+                           if (r.android_device.serial or r.config.get("device_serial")) == serial), None)
+            device = runner.android_device if runner is not None else AndroidDevice(
                 {**self.config, "adb_path": adb, "device_serial": serial},
                 (runner.log if runner is not None else self.runner.log))
             device.serial = serial
@@ -1069,7 +1069,7 @@ class Dashboard:
         log_path = ROOT / "logs" / f"train_{algorithm}.log"
         self._train_log = log_path.open("w", encoding="utf-8")
         self.training_proc = subprocess.Popen(
-            [sys.executable, "-m", "play2win.main", "--mode", "train",
+            [sys.executable, "-m", "play2win.application", "--mode", "train",
              "--algorithm", algorithm, "--timesteps", str(steps)],
             cwd=str(ROOT), stdout=self._train_log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1273,8 +1273,8 @@ class Dashboard:
 
         def worker():
             try:
-                from .ocr import ScoreReader
-                from .score_ocr import scan_pending_screenshots
+                from .score_reader import ScoreReader
+                from .score_digit_recognition import scan_pending_screenshots
                 results=scan_pending_screenshots(items,ScoreReader(),manual_scores,progress)
                 self.root.after(0,lambda values=results,r=runner,a=automatic,q=items:self._score_ocr_scan_finished(values,None,r,a,q))
             except Exception as exc:
@@ -1397,7 +1397,7 @@ class Dashboard:
 
         def worker():
             try:
-                from .score_ocr import train_manual_corrections
+                from .score_digit_recognition import train_manual_corrections
                 db_paths=[str(entry["path"]) for entry in self._history_entries()]
                 result=train_manual_corrections(db_paths=db_paths)
                 self.root.after(0,lambda:self._score_ocr_training_finished(result,None))
@@ -1546,7 +1546,7 @@ class Dashboard:
             return
         if score is None:
             try:
-                from .score_ocr import predict_manual_model
+                from .score_digit_recognition import predict_manual_model
                 suggestion=predict_manual_model(frame)
             except Exception:
                 suggestion=None

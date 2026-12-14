@@ -14,5 +14,5 @@ if (-not (Test-Path -LiteralPath $python)) {
         if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 }
-& $python -m play2win.main --mode dashboard
+& $python -m play2win.application --mode dashboard
 exit $LASTEXITCODE

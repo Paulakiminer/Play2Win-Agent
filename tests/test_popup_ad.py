@@ -1,6 +1,6 @@
 import unittest
 
-from play2win.popups import PopupMonitor
+from play2win.popup_handler import PopupMonitor
 
 
 class PopupAdClassificationTests(unittest.TestCase):
@@ -21,4 +21,4 @@ class PopupAdClassificationTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.application()
