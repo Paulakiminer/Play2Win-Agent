@@ -117,6 +117,7 @@ class Dashboard:
         self._manual_ocr_trained_count = self._last_manual_ocr_training_count()
         self.status_var = tk.StringVar(value="Stopped")
         self.device_var = tk.StringVar(value=self._device_label(0))
+        self.ranked_access_var = tk.StringVar(value="Ranked input: locked")
         self.launch_elapsed_var = tk.StringVar(value="This launch running: 00:00:00")
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
         self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
@@ -233,7 +234,7 @@ class Dashboard:
         if hasattr(self, "review_scores_button"):
             pending = self._pending_score_count_all()
             self.review_scores_button.configure(
-                text=f"Review unverified scores — all phones ({pending})",
+                text=f"Review unverified scores from all phones ({pending})",
                 state="normal")
         if hasattr(self, "score_window_label"):
             self._refresh_custom_score_window()
@@ -385,7 +386,7 @@ class Dashboard:
         if entry is None:
             return
         self.selected_history_serial = entry["serial"]
-        self.stats_group.configure(text=f"Attempt history and score audit — {entry['label']}")
+        self.stats_group.configure(text=f"Selected phone · score history — {entry['label']}")
         self._refresh_active_history()
 
     def _refresh_total_history(self):
@@ -437,7 +438,7 @@ class Dashboard:
     def _update_screen_button(self):
         if hasattr(self,"screen_button"):
             off=bool(self.runner.config.get("turn_screen_off",False))
-            self.screen_button.configure(text="Screen on" if off else "Screen off (-S; keep feed)")
+        self.screen_button.configure(text="Turn phone screen on" if off else "Turn phone screen off")
 
     def _toggle_phone_display(self):
         turn_off=not bool(self.runner.config.get("turn_screen_off",False))
@@ -498,118 +499,206 @@ class Dashboard:
 
     # ---------------------------------------------------------------- layout
     def _build(self):
-        self.root.columnconfigure(0, weight=5)
-        self.root.columnconfigure(1, weight=4)
-        self.root.rowconfigure(0, weight=1)
-        left = ttk.Frame(self.root, padding=10)
+        style = ttk.Style(self.root)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
+        style.configure("AppTitle.TLabel", font=("Segoe UI", 18, "bold"))
+        style.configure("AppSubtitle.TLabel", font=("Segoe UI", 9), foreground="#536174")
+        style.configure("Section.TLabelframe.Label", font=("Segoe UI", 10, "bold"))
+        style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 7))
+        style.configure("MetricName.TLabel", foreground="#536174")
+        style.configure("MetricValue.TLabel", font=("Segoe UI", 9, "bold"))
+
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(1, weight=1)
+        header = ttk.Frame(self.root, padding=(14, 10, 14, 8))
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(0, weight=1)
+        title_block = ttk.Frame(header)
+        title_block.grid(row=0, column=0, sticky="w")
+        ttk.Label(title_block, text="Play2Win", style="AppTitle.TLabel").pack(anchor="w")
+        ttk.Label(title_block, text="Phone control · live status · score history",
+                  style="AppSubtitle.TLabel").pack(anchor="w", pady=(1, 0))
+        status_block = ttk.Frame(header)
+        status_block.grid(row=0, column=1, sticky="e", padx=(12, 0))
+        ttk.Label(status_block, text="STATUS", style="MetricName.TLabel").grid(row=0, column=0, sticky="e")
+        ttk.Label(status_block, textvariable=self.status_var, font=("Segoe UI", 10, "bold"),
+                  wraplength=230, justify="right").grid(row=1, column=0, sticky="e")
+        ttk.Label(status_block, textvariable=self.mode_var, style="AppSubtitle.TLabel",
+                  wraplength=230, justify="right").grid(row=2, column=0, sticky="e", pady=(2, 0))
+        ttk.Label(status_block, textvariable=self.launch_elapsed_var, style="AppSubtitle.TLabel",
+                  justify="right").grid(row=3, column=0, sticky="e", pady=(2, 0))
+        self.access_status_label = ttk.Label(status_block, textvariable=self.ranked_access_var,
+                                             font=("Segoe UI", 9, "bold"), justify="right")
+        self.access_status_label.grid(row=4, column=0, sticky="e", pady=(3, 0))
+
+        content = ttk.Frame(self.root)
+        content.grid(row=1, column=0, sticky="nsew")
+        content.columnconfigure(0, weight=5)
+        content.columnconfigure(1, weight=4)
+        content.rowconfigure(0, weight=1)
+        left = ttk.Frame(content, padding=(12, 4, 8, 10))
         self.feed_panel=left
         left.grid(row=0, column=0, sticky="nsew")
-        right = ttk.Frame(self.root, padding=(4, 10, 10, 10))
+        right = ttk.Frame(content, padding=(4, 4, 12, 10))
         right.grid(row=0, column=1, sticky="nsew")
         left.rowconfigure(1, weight=1)
         left.columnconfigure(0, weight=1)
         feed_header=ttk.Frame(left)
         feed_header.grid(row=0,column=0,sticky="ew",pady=(0,8))
         feed_header.columnconfigure(0,weight=1)
-        ttk.Label(feed_header,text="Play2Win live feed",font=("Segoe UI",14,"bold")).grid(row=0,column=0,sticky="w")
-        ttk.Checkbutton(feed_header,text="Hide video preview (keep stats)",
+        ttk.Label(feed_header,text="Live phone screen",font=("Segoe UI",13,"bold")).grid(row=0,column=0,sticky="w")
+        ttk.Checkbutton(feed_header,text="Hide preview (phone and stats keep running)",
                         variable=self.hide_video_preview_var,
                         command=self._toggle_video_preview).grid(row=1,column=0,columnspan=2,sticky="w",pady=(3,0))
-        self.feed = ttk.Label(left, text="Feed will appear after Start", anchor="center",
+        self.feed = ttk.Label(left, text="The phone screen appears here after you start.", anchor="center",
                               background="#090d18", foreground="#eaf4ff")
-        self.feed_hidden_label=ttk.Label(left,text="Live preview hidden; capture and automation continue.")
+        self.feed_hidden_label=ttk.Label(left,text="Preview hidden. Phone capture and automation continue.")
         if self.hide_video_preview_var.get():
             left.rowconfigure(1,weight=0)
             self.feed_hidden_label.grid(row=1,column=0,sticky="w",pady=4)
         else:
             left.rowconfigure(1,weight=1)
             self.feed.grid(row=1,column=0,sticky="nsew")
-        ttk.Label(left, textvariable=self.detail_var, wraplength=560).grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(left, textvariable=self.detail_var, wraplength=620,
+                  style="AppSubtitle.TLabel").grid(row=2, column=0, sticky="ew", pady=(8, 0))
 
         notebook = ttk.Notebook(right)
         notebook.pack(fill="both", expand=True)
-        self.control_tab = ttk.Frame(notebook, padding=10)
-        self.ai_tab = ttk.Frame(notebook, padding=10)
-        self.history_tab = ttk.Frame(notebook, padding=10)
-        notebook.add(self.control_tab, text="Control")
-        notebook.add(self.ai_tab, text="AI && training")
-        notebook.add(self.history_tab, text="History")
+        self.control_tab = self._scrollable_tab(notebook, "Control")
+        self.ai_tab = self._scrollable_tab(notebook, "AI & training")
+        self.history_tab = self._scrollable_tab(notebook, "Score history")
         self._build_control(self.control_tab)
         self._build_ai(self.ai_tab)
         self._build_history(self.history_tab)
+        self._update_banner()
+
+    def _scrollable_tab(self, notebook, title):
+        shell = ttk.Frame(notebook)
+        canvas = tk.Canvas(shell, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        shell.rowconfigure(0, weight=1)
+        shell.columnconfigure(0, weight=1)
+        inner = ttk.Frame(canvas, padding=10)
+        window_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _event, c=canvas: c.configure(scrollregion=c.bbox("all")))
+        canvas.bind("<Configure>", lambda event, c=canvas, item=window_id:
+                    c.itemconfigure(item, width=event.width))
+        canvas.bind("<Enter>", lambda _event, c=canvas:
+                   c.bind_all("<MouseWheel>", lambda wheel: c.yview_scroll(int(-wheel.delta / 120), "units")))
+        canvas.bind("<Leave>", lambda _event: self.root.unbind_all("<MouseWheel>"))
+        notebook.add(shell, text=title)
+        return inner
 
     def _build_control(self, frame):
         frame.columnconfigure(0, weight=1)
-        self.status_label = ttk.Label(frame, textvariable=self.status_var, wraplength=360, font=("Segoe UI", 11, "bold"))
-        self.status_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        self.observation_banner = ttk.Label(frame, text="", foreground="#b03030", font=("Segoe UI", 9, "bold"), wraplength=360)
-        self.observation_banner.grid(row=1, column=0, sticky="w", pady=(0, 6))
+        summary = ttk.LabelFrame(frame, text="Ranked play status", padding=9, style="Section.TLabelframe")
+        summary.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        summary.columnconfigure(0, weight=1)
+        self.status_label = ttk.Label(summary, textvariable=self.status_var,
+                                      wraplength=390, font=("Segoe UI", 11, "bold"))
+        self.status_label.grid(row=0, column=0, sticky="ew")
+        self.observation_banner = ttk.Label(summary, text="", foreground="#b03030",
+                                            font=("Segoe UI", 9, "bold"), wraplength=390)
+        self.observation_banner.grid(row=1, column=0, sticky="w", pady=(4, 0))
 
-        row = ttk.Frame(frame); row.grid(row=2, column=0, sticky="ew", pady=4)
-        ttk.Label(row, text="Mode").pack(side="left")
-        self.mode_box = ttk.Combobox(row, textvariable=self.mode_var, values=tuple(MODE_LABELS.values()),
-                                     state="readonly", width=20)
-        self.mode_box.pack(side="left", padx=6)
+        selection = ttk.LabelFrame(frame, text="Mode and phone", padding=9, style="Section.TLabelframe")
+        selection.grid(row=1, column=0, sticky="ew", pady=4)
+        selection.columnconfigure(1, weight=1)
+        ttk.Label(selection, text="Mode").grid(row=0, column=0, sticky="w", pady=3)
+        self.mode_box = ttk.Combobox(selection, textvariable=self.mode_var, values=tuple(MODE_LABELS.values()),
+                                     state="readonly")
+        self.mode_box.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=3)
         self.mode_box.bind("<<ComboboxSelected>>", self._mode_changed)
-        device_row = ttk.Frame(frame); device_row.grid(row=3, column=0, sticky="ew", pady=(2, 4))
-        ttk.Label(device_row, text="Phone").pack(side="left")
-        self.device_box = ttk.Combobox(device_row, textvariable=self.device_var,
+        ttk.Label(selection, text="Phone").grid(row=1, column=0, sticky="w", pady=3)
+        self.device_box = ttk.Combobox(selection, textvariable=self.device_var,
                                        values=[self._device_label(i) for i in range(len(self.runners))],
-                                       state="readonly", width=25)
-        self.device_box.pack(side="left", padx=5, fill="x", expand=True)
+                                       state="readonly")
+        self.device_box.grid(row=1, column=1, sticky="ew", padx=(10, 0), pady=3)
         self.device_box.bind("<<ComboboxSelected>>", self._select_device)
-        self.screen_button=ttk.Button(device_row, text="Screen off (-S; keep feed)",
-                                      command=self._toggle_phone_display)
-        self.screen_button.pack(side="left", padx=2)
+        self.screen_button=ttk.Button(selection, text="Turn phone screen off", command=self._toggle_phone_display)
+        self.screen_button.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self._update_screen_button()
-        ttk.Label(frame, textvariable=self.launch_elapsed_var, font=("Segoe UI", 10, "bold")).grid(
-            row=4, column=0, sticky="w", pady=(0, 3))
-        buttons = ttk.Frame(frame); buttons.grid(row=5, column=0, sticky="ew", pady=4)
-        ttk.Button(buttons, text="Start", command=self._start).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(buttons, text="Pause / Resume", command=lambda: self.runner.pause()).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(buttons, text="Stop", command=lambda: self.runner.stop()).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(frame, text="Restart attempt", command=lambda: self.runner.request_restart()).grid(row=6, column=0, sticky="ew", pady=4)
-        ttk.Checkbutton(frame, text="I confirm the game rules allow automated Ranked play and authorize it on this device",
-                        variable=self.auth_var, command=self._set_authorization).grid(row=7, column=0, sticky="w")
-        ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
-                        command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=8, column=0, sticky="w", pady=2)
-        labels = ttk.Frame(frame); labels.grid(row=9, column=0, sticky="ew", pady=4)
-        ttk.Button(labels, text="Label event", command=self._label_event).pack(side="left", padx=2, expand=True, fill="x")
-        ttk.Button(labels, text="Correct detection", command=self._correct_detection).pack(side="left", padx=2, expand=True, fill="x")
-        ttk.Button(labels, text="Export dataset", command=self._export_observations).pack(side="left", padx=2, expand=True, fill="x")
 
-        limits = ttk.LabelFrame(frame, text="Run limits", padding=8); limits.grid(row=10, column=0, sticky="ew", pady=8)
-        ttk.Label(limits, text="Maximum attempts (0 = unlimited)").grid(row=0, column=0, sticky="w")
+        controls = ttk.LabelFrame(frame, text="Run controls", padding=9, style="Section.TLabelframe")
+        controls.grid(row=2, column=0, sticky="ew", pady=4)
+        buttons = ttk.Frame(controls); buttons.grid(row=0, column=0, sticky="ew")
+        for column in range(3):
+            buttons.columnconfigure(column, weight=1)
+        ttk.Button(buttons, text="START", style="Primary.TButton", command=self._start).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        ttk.Button(buttons, text="Pause / resume", command=lambda: self.runner.pause()).grid(row=0, column=1, sticky="ew", padx=3)
+        ttk.Button(buttons, text="STOP", command=lambda: self.runner.stop()).grid(row=0, column=2, sticky="ew", padx=(3, 0))
+        ttk.Button(controls, text="Restart current attempt", command=lambda: self.runner.request_restart()).grid(
+            row=1, column=0, sticky="ew", pady=(6, 2))
+        ttk.Label(controls, textvariable=self.launch_elapsed_var, style="AppSubtitle.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(3, 0))
+
+        safety = ttk.LabelFrame(frame, text="Permission and recovery", padding=9, style="Section.TLabelframe")
+        safety.grid(row=3, column=0, sticky="ew", pady=4)
+        ttk.Checkbutton(safety, text="I authorize Ranked automation under the game rules",
+                        variable=self.auth_var, command=self._set_authorization).grid(row=0, column=0, sticky="w")
+        ttk.Label(safety, text="Input stays disabled until this is checked.",
+                  style="AppSubtitle.TLabel").grid(row=1, column=0, sticky="w", padx=(24, 0))
+        ttk.Checkbutton(safety, text="Automatically retry after a failed attempt", variable=self.auto_var,
+                        command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(
+                            row=2, column=0, sticky="w", pady=(5, 0))
+
+        tools = ttk.LabelFrame(frame, text="Data tools", padding=9, style="Section.TLabelframe")
+        tools.grid(row=4, column=0, sticky="ew", pady=4)
+        for column in range(3):
+            tools.columnconfigure(column, weight=1)
+        ttk.Button(tools, text="Label event", command=self._label_event).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        ttk.Button(tools, text="Correct detection", command=self._correct_detection).grid(row=0, column=1, sticky="ew", padx=3)
+        ttk.Button(tools, text="Export data", command=self._export_observations).grid(row=0, column=2, sticky="ew", padx=(3, 0))
+
+        limits = ttk.LabelFrame(frame, text="Schedule and shutdown", padding=9, style="Section.TLabelframe")
+        limits.grid(row=5, column=0, sticky="ew", pady=4)
+        limits.columnconfigure(0, weight=1)
+        ttk.Label(limits, text="Maximum attempts · 0 = unlimited").grid(row=0, column=0, sticky="w", pady=2)
         ttk.Spinbox(limits, from_=0, to=100000, textvariable=self.max_attempts, width=8,
-                    command=self._save_limits).grid(row=0, column=1, sticky="e")
-        ttk.Label(limits, text="Delay between attempts (s)").grid(row=1, column=0, sticky="w")
+                    command=self._save_limits).grid(row=0, column=1, sticky="e", padx=(8, 0))
+        ttk.Label(limits, text="Delay between attempts (seconds)").grid(row=1, column=0, sticky="w", pady=2)
         ttk.Spinbox(limits, from_=0, to=60, increment=.5, textvariable=self.delay, width=8,
-                    command=self._save_limits).grid(row=1, column=1, sticky="e")
-        ttk.Label(limits, text="End program after (minutes; 0 = no time limit)").grid(row=2, column=0, sticky="w")
-        ttk.Spinbox(limits, from_=0, to=10080, increment=5, textvariable=self.run_minutes, width=8).grid(row=2, column=1, sticky="e")
-        ttk.Checkbutton(limits, text="Shut down this computer when timed run ends",
-                        variable=self.shutdown_after_run).grid(row=3, column=0, columnspan=2, sticky="w")
-        ttk.Button(limits, text="Apply end time", command=self._apply_run_options).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+                    command=self._save_limits).grid(row=1, column=1, sticky="e", padx=(8, 0))
+        ttk.Label(limits, text="End after (minutes) · 0 = no time limit").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Spinbox(limits, from_=0, to=10080, increment=5, textvariable=self.run_minutes, width=8).grid(
+            row=2, column=1, sticky="e", padx=(8, 0))
+        ttk.Checkbutton(limits, text="Shut down the computer after the run ends",
+                        variable=self.shutdown_after_run).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 2))
+        ttk.Button(limits, text="Apply schedule", style="Primary.TButton",
+                   command=self._apply_run_options).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self.run_limit_status_label = ttk.Label(limits, textvariable=self.run_limit_status_var,
-                                                wraplength=290, justify="left")
-        self.run_limit_status_label.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Button(limits, text="Cancel pending Windows shutdown", command=self._cancel_shutdown).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+                                                wraplength=390, justify="left")
+        self.run_limit_status_label.grid(row=5, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        ttk.Button(limits, text="Cancel scheduled shutdown", command=self._cancel_shutdown).grid(
+            row=6, column=0, columnspan=2, sticky="ew", pady=(5, 0))
 
-        metrics = ttk.LabelFrame(frame, text="Current observation", padding=8); metrics.grid(row=11, column=0, sticky="ew", pady=4)
+        live = ttk.LabelFrame(frame, text="Live game and capture", padding=9, style="Section.TLabelframe")
+        live.grid(row=6, column=0, sticky="ew", pady=4)
+        live.columnconfigure(0, weight=1)
+        live.columnconfigure(1, weight=1)
         self.metric_labels = {}
-        fields = (("device", "ADB device"), ("state", "Game state"), ("player", "Player x,y"),
-                  ("velocity", "Vertical velocity"),
-                  ("shields", "Shields"), ("current_score", "Current score (verified only)"),
-                  ("risk", "Trajectory risk index (0–1)"), ("decision", "Current action"),
-                    ("tap_delivery", "Tap delivery, last 24h"), ("trajectory_memory", "Recent route memory"),
-                  ("attempt_seconds", "Attempt time (s)"), ("passages", "Obstacle passages"),
-                  ("fps", "Loop FPS"), ("capture_age_ms", "Frame age (ms)"),
-                  ("processing_ms", "Processing (ms)"))
-        for i, (key, label) in enumerate(fields):
-            ttk.Label(metrics, text=label).grid(row=i, column=0, sticky="w")
-            value = ttk.Label(metrics, text="—", wraplength=200)
-            value.grid(row=i, column=1, sticky="e", padx=(8, 0))
-            self.metric_labels[key] = value
+        metric_groups = (
+            ("Game", (("device", "Phone"), ("state", "Game state"), ("current_score", "Verified score"),
+                      ("shields", "Shields"), ("decision", "Current action"),
+                      ("attempt_seconds", "Attempt time"), ("passages", "Obstacle passages"))),
+            ("Controller and capture", (("player", "Player position"), ("velocity", "Vertical speed"),
+                      ("risk", "Path risk · 0 low / 1 high"), ("fps", "Frames per second"),
+                      ("capture_age_ms", "Frame age · ms"), ("processing_ms", "Processing · ms"),
+                      ("tap_delivery", "Tap delivery · last 24h"), ("trajectory_memory", "Route examples"))),
+        )
+        for column, (title, fields) in enumerate(metric_groups):
+            group = ttk.LabelFrame(live, text=title, padding=7, style="Section.TLabelframe")
+            group.grid(row=0, column=column, sticky="nsew", padx=(0, 4) if column == 0 else (4, 0))
+            group.columnconfigure(0, weight=1)
+            for row, (key, label) in enumerate(fields):
+                ttk.Label(group, text=label, style="MetricName.TLabel").grid(row=row, column=0, sticky="w", pady=2)
+                value = ttk.Label(group, text="—", wraplength=170, justify="right", style="MetricValue.TLabel")
+                value.grid(row=row, column=1, sticky="e", padx=(8, 0), pady=2)
+                self.metric_labels[key] = value
 
     def _toggle_video_preview(self):
         """Hide the dashboard video widget while keeping capture and stats live."""
@@ -635,82 +724,93 @@ class Dashboard:
 
     def _build_ai(self, frame):
         frame.columnconfigure(0, weight=1)
-        info = ttk.LabelFrame(frame, text="Active policy and checkpoints", padding=8)
-        info.grid(row=0, column=0, sticky="ew")
+        info = ttk.LabelFrame(frame, text="AI policy status", padding=9, style="Section.TLabelframe")
+        info.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        info.columnconfigure(1, weight=1)
         self.ai_labels = {}
-        fields = (("policy", "Active policy"), ("checkpoint", "Loaded checkpoint"),
-                  ("transitions", "Real-device transitions"), ("algorithm", "Best algorithm"),
+        fields = (("policy", "Policy in use"), ("checkpoint", "Loaded checkpoint"),
+                  ("transitions", "Real-phone transitions"), ("algorithm", "Training algorithm"),
                   ("timesteps", "Simulator training steps"), ("gradient_updates", "Gradient updates"),
                   ("mean_passages", "Best evaluation passages"), ("mean_reward", "Best evaluation reward"),
-                  ("promoted_at", "Promoted at"), ("best_checkpoint", "Best checkpoint"))
+                  ("promoted_at", "Last promotion"), ("best_checkpoint", "Best checkpoint"))
         for i, (key, label) in enumerate(fields):
-            ttk.Label(info, text=label).grid(row=i, column=0, sticky="w")
-            value = ttk.Label(info, text="—", wraplength=210)
-            value.grid(row=i, column=1, sticky="e", padx=(8, 0))
+            ttk.Label(info, text=label, style="MetricName.TLabel").grid(row=i, column=0, sticky="w", pady=2)
+            value = ttk.Label(info, text="—", wraplength=240, justify="right", style="MetricValue.TLabel")
+            value.grid(row=i, column=1, sticky="e", padx=(8, 0), pady=2)
             self.ai_labels[key] = value
 
-        train = ttk.LabelFrame(frame, text="Simulator training", padding=8)
-        train.grid(row=1, column=0, sticky="ew", pady=8)
-        ttk.Label(train, text="Algorithm").grid(row=0, column=0, sticky="w")
+        ttk.Label(frame, text="Training below runs in the simulator. It does not control the phone or count as real-game experience.",
+                  wraplength=390, style="AppSubtitle.TLabel", justify="left").grid(
+                      row=1, column=0, sticky="ew", pady=(2, 8))
+        train = ttk.LabelFrame(frame, text="Train in simulator", padding=9, style="Section.TLabelframe")
+        train.grid(row=2, column=0, sticky="ew", pady=4)
+        train.columnconfigure(1, weight=1)
+        ttk.Label(train, text="Algorithm").grid(row=0, column=0, sticky="w", pady=3)
         ttk.Combobox(train, textvariable=self.algo_var, values=("recurrent_ppo", "ppo", "dqn"),
-                     state="readonly", width=16).grid(row=0, column=1, sticky="e")
-        ttk.Label(train, text="Timesteps").grid(row=1, column=0, sticky="w")
+                     state="readonly").grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=3)
+        ttk.Label(train, text="Training steps").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Spinbox(train, from_=512, to=200000, increment=512, textvariable=self.train_steps,
-                    width=10).grid(row=1, column=1, sticky="e")
+                    width=10).grid(row=1, column=1, sticky="e", padx=(10, 0), pady=3)
         buttons = ttk.Frame(train); buttons.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Button(buttons, text="Start training", command=self._start_training).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(buttons, text="Stop training", command=self._stop_training).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(train, text="Reload policy", command=self._reload_policy).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Label(train, textvariable=self.training_var, wraplength=340).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Label(frame, text="Simulator training is not evidence of phone performance; "
-                              "a checkpoint is only promoted when it beats the recorded best evaluation.",
-                  wraplength=350, foreground="#555").grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        ttk.Button(buttons, text="Start training", style="Primary.TButton", command=self._start_training).pack(
+            side="left", expand=True, fill="x", padx=(0, 3))
+        ttk.Button(buttons, text="Stop training", command=self._stop_training).pack(
+            side="left", expand=True, fill="x", padx=(3, 0))
+        ttk.Button(train, text="Reload saved policy", command=self._reload_policy).grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        ttk.Label(train, textvariable=self.training_var, wraplength=390).grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(7, 0))
+        ttk.Label(frame, text="A candidate checkpoint is promoted only after evaluation beats the saved best result.",
+                  wraplength=390, style="AppSubtitle.TLabel", justify="left").grid(
+                      row=3, column=0, sticky="ew", pady=(6, 0))
 
     def _build_history(self, frame):
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(3, weight=1)
-        total_box = ttk.LabelFrame(frame, text="Total stats — all phones (Ranked)", padding=8)
-        total_box.grid(row=0, column=0, sticky="ew")
+        total_box = ttk.LabelFrame(frame, text="All phones · Ranked totals", padding=9, style="Section.TLabelframe")
+        total_box.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         total_box.columnconfigure(0, weight=1)
         self.total_stats_text = ttk.Label(total_box, text="Calculating totals…",
                                           justify="left", wraplength=440,
-                                          font=("Segoe UI", 9))
+                                          font=("Segoe UI", 10))
         self.total_stats_text.grid(row=0, column=0, sticky="ew")
         self._refresh_total_history()
         phone_row = ttk.Frame(frame)
         phone_row.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        ttk.Label(phone_row, text="Phone history").pack(side="left")
+        ttk.Label(phone_row, text="Per-phone history").pack(side="left")
         self.history_device_var = tk.StringVar(value="")
         self.history_device_box = ttk.Combobox(phone_row, textvariable=self.history_device_var,
                                                state="readonly", width=46)
         self.history_device_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
         self.history_device_box.bind("<<ComboboxSelected>>", self._select_history_device)
-        stats = ttk.LabelFrame(frame, text="Attempt history and score audit", padding=8)
-        stats.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        stats = ttk.LabelFrame(frame, text="Selected phone · score history", padding=9, style="Section.TLabelframe")
+        stats.grid(row=2, column=0, sticky="ew", pady=(7, 0))
         self.stats_group = stats
-        stats.configure(text="Attempt history and score audit")
+        stats.columnconfigure(0, weight=1)
         self.stats_labels = {}
-        keys = (("attempts", "Completed attempts"), ("total_score", "Verified Ranked total"),
-                ("last_24h", "Ranked verified points — last 24 hours (completed attempts)"), ("since_program_start", "Ranked verified points — since this launch"),
-                ("unverified_score_total", "Legacy points not verified"), ("score_review", "Reviewable / excluded (no screenshot)"),
+        keys = (("attempts", "Completed attempts"), ("total_score", "Verified score total"),
+                ("last_24h", "Verified score · last 24 hours"), ("since_program_start", "Verified score · this launch"),
+                ("unverified_score_total", "Unverified legacy points · excluded from totals"),
+                ("score_review", "Screenshots ready to review / excluded without screenshot"),
                 ("best_score", "Highest verified score"), ("average_score", "Average verified score"),
-                ("last_score", "Last verified score"), ("best_duration", "Best survival (s)"),
+                ("last_score", "Last verified score"), ("best_duration", "Longest survival · seconds"),
                 ("passages", "Obstacle passages"), ("green_orbs", "Green orbs collected"),
-                ("blue_orbs", "Blue orbs collected"), ("collisions", "Collisions"))
+                ("blue_orbs", "Blue orbs collected"), ("collisions", "Shield hits / collisions"))
         for i, (key, label) in enumerate(keys):
-            ttk.Label(stats, text=label).grid(row=i, column=0, sticky="w")
-            value = ttk.Label(stats, text="—", font=("Segoe UI", 10, "bold"))
+            ttk.Label(stats, text=label, style="MetricName.TLabel", wraplength=300).grid(row=i, column=0, sticky="w", pady=2)
+            value = ttk.Label(stats, text="—", font=("Segoe UI", 10, "bold"), justify="right")
             value.grid(row=i, column=1, sticky="e", padx=(8, 0))
             self.stats_labels[key] = value
-        self.review_scores_button = ttk.Button(stats, text="Review unverified scores — all phones",
+        self.review_scores_button = ttk.Button(stats, text="Review unverified scores from all phones",
+                                                style="Primary.TButton",
                                                 command=self._open_score_review)
         self.review_scores_button.grid(row=len(keys), column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        window = ttk.LabelFrame(stats, text="Custom Ranked score range — both phones", padding=6)
+        window = ttk.LabelFrame(stats, text="Custom score range · both phones", padding=8, style="Section.TLabelframe")
         window.grid(row=len(keys) + 1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
         window.columnconfigure(0, weight=1)
         range_row = ttk.Frame(window)
         range_row.grid(row=0, column=0, sticky="ew")
-        ttk.Label(range_row, text="Ranked scores completed on both phones in the last").pack(side="left")
+        ttk.Label(range_row, text="Show verified points from the last").pack(side="left")
         saved_hours = self.runner.store.get_setting("score_window_hours", 8)
         try:
             saved_hours = min(720, max(1, int(saved_hours)))
@@ -720,13 +820,13 @@ class Dashboard:
         ttk.Spinbox(range_row, from_=1, to=720, increment=1, width=5,
                     textvariable=self.score_window_hours).pack(side="left", padx=(6, 4))
         ttk.Label(range_row, text="hours").pack(side="left")
-        ttk.Button(range_row, text="Show scores",
+        ttk.Button(range_row, text="Apply range", style="Primary.TButton",
                    command=lambda: self._refresh_custom_score_window(save=True)).pack(side="left", padx=(8, 0))
-        self.score_window_label = ttk.Label(window, text="", font=("Segoe UI", 9, "bold"))
+        self.score_window_label = ttk.Label(window, text="", font=("Segoe UI", 10, "bold"))
         self.score_window_label.grid(row=1, column=0, sticky="w", pady=(5, 0))
         self.score_window_detail = ttk.Label(window, text="", wraplength=360)
         self.score_window_detail.grid(row=2, column=0, sticky="w")
-        logbox = ttk.LabelFrame(frame, text="Recent activity", padding=6)
+        logbox = ttk.LabelFrame(frame, text="Recent activity", padding=7, style="Section.TLabelframe")
         logbox.grid(row=3, column=0, sticky="nsew", pady=8)
         self.log_text = tk.Text(logbox, height=10, wrap="word", state="disabled", font=("Consolas", 8))
         self.log_text.pack(fill="both", expand=True)
@@ -849,12 +949,21 @@ class Dashboard:
         mode = self.runner.runtime_mode
         if not self.runner.automation_allowed:
             text = f"{MODE_LABELS.get(mode, mode)} selected — RANKED INPUT DISABLED (authorization not established)"
+            access = "Ranked input: OFF · authorization needed"
+            access_color = "#b03030"
         elif mode == "ai":
             text = "AI POLICY ACTIVE — taps are chosen by the loaded checkpoint"
+            access = "Ranked input: ON · AI policy"
+            access_color = "#1a7f37"
         else:
             text = "AUTOMATION MODE — heuristic controller is tapping"
+            access = "Ranked input: ON · Automation"
+            access_color = "#1a7f37"
         self.observation_banner.configure(text=text,
                                           foreground="#b03030" if "ONLY" in text or "DISABLED" in text else "#1a7f37")
+        self.ranked_access_var.set(access)
+        if hasattr(self, "access_status_label"):
+            self.access_status_label.configure(foreground=access_color)
 
     def _start(self):
         if not self._save_limits():
@@ -1051,44 +1160,46 @@ class Dashboard:
         self.score_review_index = 0
         win = tk.Toplevel(self.root)
         self.score_review_window = win
-        win.title("Review unverified Ranked scores")
+        win.title("Verify scores · all phones")
         win.geometry("700x900")
         win.minsize(620, 700)
         win.transient(self.root)
         win.columnconfigure(0, weight=1)
-        win.rowconfigure(2, weight=1)
+        win.rowconfigure(3, weight=1)
         self.score_review_heading = ttk.Label(win, text="", font=("Segoe UI", 12, "bold"))
         self.score_review_heading.grid(row=0, column=0, sticky="w", padx=12, pady=(12, 4))
+        ttk.Label(win, text="Check the screenshot, enter the printed score, then confirm. OCR suggestions stay unverified until confirmed.",
+                  wraplength=640, foreground="#536174").grid(row=1, column=0, sticky="w", padx=12, pady=3)
         self.score_review_details = ttk.Label(win, text="", justify="left", wraplength=640)
-        self.score_review_details.grid(row=1, column=0, sticky="ew", padx=12, pady=4)
+        self.score_review_details.grid(row=2, column=0, sticky="ew", padx=12, pady=4)
         self.score_review_image = ttk.Label(win, text="", anchor="center")
-        self.score_review_image.grid(row=2, column=0, sticky="nsew", padx=12, pady=6)
+        self.score_review_image.grid(row=3, column=0, sticky="nsew", padx=12, pady=6)
         entry_frame = ttk.Frame(win, padding=(12, 4))
-        entry_frame.grid(row=3, column=0, sticky="ew")
+        entry_frame.grid(row=4, column=0, sticky="ew")
         entry_frame.columnconfigure(1, weight=1)
         ttk.Label(entry_frame, text="Correct score").grid(row=0, column=0, sticky="w")
         self.score_review_value = tk.StringVar()
         self.score_review_entry = ttk.Entry(entry_frame, textvariable=self.score_review_value)
         self.score_review_entry.grid(row=0, column=1, sticky="ew", padx=(8, 0))
         self.score_review_feedback = ttk.Label(win, text="", wraplength=640)
-        self.score_review_feedback.grid(row=4, column=0, sticky="ew", padx=12, pady=4)
+        self.score_review_feedback.grid(row=5, column=0, sticky="ew", padx=12, pady=4)
         scan_row = ttk.Frame(win, padding=(12, 4, 12, 4))
-        scan_row.grid(row=5, column=0, sticky="ew")
+        scan_row.grid(row=6, column=0, sticky="ew")
         self.scan_score_ocr_button = ttk.Button(
-            scan_row, text="Scan & auto-verify agreements",
+            scan_row, text="Scan all screenshots",
             command=self._scan_pending_score_screenshots)
         self.scan_score_ocr_button.pack(side="left", padx=3)
-        self.train_score_ocr_button = ttk.Button(scan_row, text="Train OCR from corrections",
+        self.train_score_ocr_button = ttk.Button(scan_row, text="Train OCR from confirmed scores",
                                                  command=self._train_score_ocr_from_corrections)
         self.train_score_ocr_button.pack(side="left", padx=3)
         buttons = ttk.Frame(win, padding=(12, 4, 12, 12))
-        buttons.grid(row=6, column=0, sticky="ew")
+        buttons.grid(row=7, column=0, sticky="ew")
         ttk.Button(buttons, text="Previous", command=self._score_review_previous).pack(side="left", padx=3)
         ttk.Button(buttons, text="Skip", command=self._score_review_next).pack(side="left", padx=3)
-        ttk.Button(buttons, text="Retry OCR", command=self._retry_score_ocr).pack(side="left", padx=3)
-        ttk.Button(buttons, text="Refresh list", command=self._refresh_score_review_queue).pack(side="left", padx=3)
-        ttk.Button(buttons, text="Confirm score & next", command=self._confirm_reviewed_score).pack(
-            side="right", padx=3)
+        ttk.Button(buttons, text="Suggest with OCR", command=self._retry_score_ocr).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Refresh queue", command=self._refresh_score_review_queue).pack(side="left", padx=3)
+        ttk.Button(buttons, text="Confirm score & next", style="Primary.TButton",
+                   command=self._confirm_reviewed_score).pack(side="right", padx=3)
         ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right", padx=3)
         win.bind("<Return>", lambda _event: self._confirm_reviewed_score())
         win.protocol("WM_DELETE_WINDOW", win.destroy)
@@ -1532,7 +1643,7 @@ class Dashboard:
 
     def _refresh_review_stats(self):
         pending = self._pending_score_count_all()
-        self.review_scores_button.configure(text=f"Review unverified scores — all phones ({pending})", state="normal")
+        self.review_scores_button.configure(text=f"Review unverified scores from all phones ({pending})", state="normal")
         self._refresh_active_history()
         self._refresh_total_history()
 
@@ -1592,7 +1703,7 @@ class Dashboard:
                 self.device_box.configure(values=[self._device_label(i) for i in range(len(self.runners))])
                 self.device_var.set(self._device_label(self.runner.active_index))
                 if hasattr(self, "stats_group"):
-                    self.stats_group.configure(text=f"Attempt history and score audit — {self._device_label(self.runner.active_index)}")
+                    self.stats_group.configure(text=f"Selected phone · score history — {self._device_label(self.runner.active_index)}")
         if self.instance_guard and self.instance_guard.consume_resume_request():
             self.root.deiconify()
             self.root.lift()
@@ -1619,7 +1730,7 @@ class Dashboard:
                     label.configure(text=str(value if value is not None else "—"))
             if hasattr(self, "review_scores_button"):
                 pending = self._pending_score_count_all()
-                self.review_scores_button.configure(text=f"Review unverified scores — all phones ({pending})", state="normal")
+                self.review_scores_button.configure(text=f"Review unverified scores from all phones ({pending})", state="normal")
             for key, label in self.metric_labels.items():
                 val = update.get(key)
                 if key == "player" and val:
