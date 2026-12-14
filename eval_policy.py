@@ -32,7 +32,7 @@ shutil.copy2(policy, backup)
 shutil.copy2(source, policy)
 print(f"evaluating {source.name} for up to {wanted} attempts", flush=True)
 
-from play2win.gameplay_runner import AgentRunner
+from play2win.agent import AgentRunner
 
 db = sqlite3.connect(db_path)
 start_id = db.execute("select coalesce(max(id),0) from attempts").fetchone()[0]

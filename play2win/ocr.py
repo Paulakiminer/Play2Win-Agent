@@ -12,15 +12,15 @@ class ScoreReader:
     def __init__(self):
         self.engine=None
         try:
-            from winrt.windows.media.score_reader import OcrEngine
+            from winrt.windows.media.ocr import OcrEngine
             self.engine=OcrEngine.try_create_from_user_profile_languages()
         except Exception:
             self.engine=None
 
     async def _read(self, frame):
-        from winrt.windows.media.score_reader import OcrEngine
+        from winrt.windows.media.ocr import OcrEngine
         from winrt.windows.graphics.imaging import BitmapDecoder
-        from winrt.windows.attempt_database.streams import InMemoryRandomAccessStream, DataWriter
+        from winrt.windows.storage.streams import InMemoryRandomAccessStream, DataWriter
         ok,encoded=cv2.imencode(".png",frame)
         if not ok:
             return ""
@@ -67,7 +67,7 @@ class ScoreReader:
         score=self._read_result_glyphs(frame,exact=True)
         cnn_score=None; cnn_confidence=0.0
         try:
-            from .score_digit_recognition import predict_manual_model
+            from .score_ocr import predict_manual_model
             prediction=predict_manual_model(frame)
             if prediction and prediction[1]>=0.985:
                 cnn_score,cnn_confidence,_=prediction

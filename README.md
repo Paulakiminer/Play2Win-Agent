@@ -11,11 +11,11 @@ The dashboard can run either, and reports which one is actually in control.
 
 | Problem | Effect | Fix |
 | --- | --- | --- |
-| The scrcpy mirror covered the desktop and desktop capture failed when other windows overlapped it | The user could not work on the computer during automation, and perception could read another app's pixels | The integrated dashboard now starts scrcpy off-screen and captures its window directly with Windows Graphics Capture by HWND. It does not scan the desktop, and the live view is received without an on-screen mirror overlay (`screen_capture.py`). The standalone Phase 1 viewer remains an explicitly visible preview. |
-| The screen classifier fell back to `PLAYING` at 0.35 confidence | Menus and loading screens were treated as gameplay | A `PLAYING` frame must contain the detected craft, otherwise it is `LOADING` (`game_screen_vision.py`) |
+| The scrcpy mirror covered the desktop and desktop capture failed when other windows overlapped it | The user could not work on the computer during automation, and perception could read another app's pixels | The integrated dashboard now starts scrcpy off-screen and captures its window directly with Windows Graphics Capture by HWND. It does not scan the desktop, and the live view is received without an on-screen mirror overlay (`capture.py`). The standalone Phase 1 viewer remains an explicitly visible preview. |
+| The screen classifier fell back to `PLAYING` at 0.35 confidence | Menus and loading screens were treated as gameplay | A `PLAYING` frame must contain the detected craft, otherwise it is `LOADING` (`vision.py`) |
 | Craft detection used a 3×3 opening on a 442×982 capture where the craft is a 3–5 px line; the state streak also forced `UNKNOWN` whenever the state flickered | The craft was found in only ~26% of real gameplay frames, so gap/distance/velocity were mostly defaults and the agent played blind | 2×2 closing instead of opening, relaxed size bounds, craft restricted to the left third, streak gate limited to ambiguous screens, wider wall tolerance, gaps inferred when only one pillar is visible, 150 ms gap persistence |
 | Ranked automation was blocked by a config flag | The runner could never send an input | The dashboard has an explicit runtime authorization control; the downloadable example config keeps Ranked input disabled by default |
-| Simulator spawned gaps at random screen positions with ~12 steps to reach them | Every policy died at the first gate; training produced zero-passage models | Gate sequence aligned to the craft, bounded reachable gap shifts, per-episode difficulty reset, sparse+dense reward (`game_simulator.py`) |
+| Simulator spawned gaps at random screen positions with ~12 steps to reach them | Every policy died at the first gate; training produced zero-passage models | Gate sequence aligned to the craft, bounded reachable gap shifts, per-episode difficulty reset, sparse+dense reward (`simulator.py`) |
 | Promotion accepted any strict improvement, and evaluation used 5 episodes | A 1-gate noise difference promoted a checkpoint (1.2 → 1.8) | 30-episode evaluation with std/min/max, and a margin gate (≥2 gates, or ≥2× with ≥1 gate) |
 | `gap_top/gap_bottom` were already normalized fractions but calibration divided them by frame height again | Gap size collapsed to 0.16 of the screen | Corrected unit handling in `calibrate()` |
 | Reward allowed a 1800-step hover with 0 passages for +18 reward | Reward hacking: the agent learned to survive without playing | Time cost, alignment shaping, passage/death reward, 900-step cap |
@@ -44,29 +44,29 @@ The example configuration has `auto_start=false` and Ranked input disabled. The 
 ```powershell
 # 1. Integrated dashboard
 .\.venv\Scripts\python.exe -m play2win
-.\.venv\Scripts\python.exe -m play2win.application --mode dashboard
+.\.venv\Scripts\python.exe -m play2win.main --mode dashboard
 
 # 2. Automation only (heuristic controller)
-.\.venv\Scripts\python.exe -m play2win.application --mode automation
+.\.venv\Scripts\python.exe -m play2win.main --mode automation
 
 # 3. AI training only (calibrated simulator)
-.\.venv\Scripts\python.exe -m play2win.application --mode train --algorithm recurrent_ppo --timesteps 16384
+.\.venv\Scripts\python.exe -m play2win.main --mode train --algorithm recurrent_ppo --timesteps 16384
 ```
 
 Additional entry points:
 
 ```powershell
 # AI policy only (needs a promoted checkpoint)
-.\.venv\Scripts\python.exe -m play2win.application --mode ai
+.\.venv\Scripts\python.exe -m play2win.main --mode ai
 
 # Compare all three algorithms
-.\.venv\Scripts\python.exe -m play2win.application --mode train --benchmark --timesteps 16384
+.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384
 
 # Real-device on-policy training through the Gym bridge
-.\.venv\Scripts\python.exe -m play2win.application --mode online-train --timesteps 2048
+.\.venv\Scripts\python.exe -m play2win.main --mode online-train --timesteps 2048
 
 # The original Phase 1 live feed
-.\.venv\Scripts\python.exe -m play2win.phase_one_live_feed
+.\.venv\Scripts\python.exe -m play2win.phase1
 ```
 
 ## Modes
@@ -97,7 +97,7 @@ Three tabs:
 - Observation (13 values): player y, vertical velocity, acceleration, orientation, gap centre, gap width, obstacle distance, obstacle speed, shields, blue-orb progress, power-up active, previous action, confidence.
 - Actions: `WAIT` (0), `TAP` (1).
 - Reward: per-passage +1, death −1, green orb +0.25, blue-orb progress +0.15, power-up +0.35, short time cost, and dense alignment shaping — all computed from detected events, never from OCR alone.
-- Algorithms: PPO, Recurrent PPO (LSTM, episode-scoped state), DQN, trained with real Stable-Baselines3 updates in the calibrated simulator; Recurrent PPO from real-device rollouts via `android_game_environment.py`.
+- Algorithms: PPO, Recurrent PPO (LSTM, episode-scoped state), DQN, trained with real Stable-Baselines3 updates in the calibrated simulator; Recurrent PPO from real-device rollouts via `device_env.py`.
 - Promotion: a candidate is copied to `checkpoints/gameplay/active/policy.zip` only when it beats the recorded best evaluation (`active/best.json`). The dashboard reloads it after training.
 
 ## Data, models and logs

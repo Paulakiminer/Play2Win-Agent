@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 
 from .dashboard import launch
-from .single_process_guard import InstanceGuard
+from .instance import InstanceGuard
 
 
 ROOT=Path(__file__).resolve().parents[1]

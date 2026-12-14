@@ -10,7 +10,7 @@ import time
 import cv2
 import numpy as np
 
-from .game_screen_vision import Scene, ScreenState
+from .vision import Scene, ScreenState
 
 
 @dataclass

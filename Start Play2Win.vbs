@@ -5,7 +5,7 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 python = fso.BuildPath(root, ".venv\Scripts\pythonw.exe")
-mainModule = fso.BuildPath(root, "play2win\application.py")
+mainModule = fso.BuildPath(root, "play2win\main.py")
 
 If Not fso.FileExists(mainModule) Then
     MsgBox "Play2Win could not be found beside this launcher." & vbCrLf & _
@@ -20,7 +20,7 @@ If Not fso.FileExists(python) Then
 End If
 
 shell.CurrentDirectory = root
-command = """" & python & """ -m play2win.application --mode dashboard"
+command = """" & python & """ -m play2win.main --mode dashboard"
 On Error Resume Next
 shell.Run command, 0, False
 If Err.Number <> 0 Then

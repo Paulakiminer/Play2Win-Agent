@@ -21,13 +21,13 @@ Double-click `Start-Play2Win.bat`, or run `.\start.ps1` from PowerShell in the p
 
 | Purpose | Command |
 | --- | --- |
-| Integrated dashboard | `.\.venv\Scripts\python.exe -m play2win.application --mode dashboard` |
-| Automation mode | `.\.venv\Scripts\python.exe -m play2win.application --mode automation` |
-| Learned AI policy mode | `.\.venv\Scripts\python.exe -m play2win.application --mode ai` |
-| Recurrent PPO simulator training | `.\.venv\Scripts\python.exe -m play2win.application --mode train --algorithm recurrent_ppo --timesteps 16384` |
-| PPO/DQN benchmark | `.\.venv\Scripts\python.exe -m play2win.application --mode train --benchmark --timesteps 16384` |
-| Real-device on-policy training | `.\.venv\Scripts\python.exe -m play2win.application --mode online-train --timesteps 2048` |
-| Original Phase 1 live feed | `.\.venv\Scripts\python.exe -m play2win.phase_one_live_feed` |
+| Integrated dashboard | `.\.venv\Scripts\python.exe -m play2win.main --mode dashboard` |
+| Automation mode | `.\.venv\Scripts\python.exe -m play2win.main --mode automation` |
+| Learned AI policy mode | `.\.venv\Scripts\python.exe -m play2win.main --mode ai` |
+| Recurrent PPO simulator training | `.\.venv\Scripts\python.exe -m play2win.main --mode train --algorithm recurrent_ppo --timesteps 16384` |
+| PPO/DQN benchmark | `.\.venv\Scripts\python.exe -m play2win.main --mode train --benchmark --timesteps 16384` |
+| Real-device on-policy training | `.\.venv\Scripts\python.exe -m play2win.main --mode online-train --timesteps 2048` |
+| Original Phase 1 live feed | `.\.venv\Scripts\python.exe -m play2win.phase1` |
 
 AI policy mode needs a policy checkpoint; the repository does not include a promoted gameplay policy. Simulator training is not real-phone training. Online training uses real transitions only when a permitted device mode is enabled. The trained score OCR model is included separately from the gameplay policy.
 

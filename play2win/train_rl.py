@@ -22,9 +22,9 @@ from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.vec_env import DummyVecEnv
 
-from .recording_data_quality import DB
-from .reinforcement_learning import CHECKPOINTS, build_model
-from .game_simulator import CalibratedRunnerEnv, calibrate, one_step_validation
+from .data_quality import DB
+from .rl import CHECKPOINTS, build_model
+from .simulator import CalibratedRunnerEnv, calibrate, one_step_validation
 
 ACTIVE_DIR = CHECKPOINTS / "active"
 EVAL_EPISODES = 20

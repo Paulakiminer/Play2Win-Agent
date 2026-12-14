@@ -17,14 +17,14 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 
 import cv2
 
-from .gameplay_runner import AgentRunner
-from .ranked_play_authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
-from .android_device import AndroidDevice, online_devices
-from .phase_one_live_feed import resolve_tool
-from .attempt_database import AttemptStore
+from .agent import AgentRunner
+from .authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
+from .device import AndroidDevice, online_devices
+from .phase1 import resolve_tool
+from .storage import AttemptStore
 
 ROOT = Path(__file__).resolve().parents[1]
-MODE_LABELS = {"automation": "Automation (Ranked)", "ai": "AI (Ranked, learned policy)"}
+MODE_LABELS = {"automation": "Automation mode · Ranked play", "ai": "AI mode · Ranked play (learned policy)"}
 MODE_KEYS = {label: key for key, label in MODE_LABELS.items()}
 
 
@@ -96,7 +96,7 @@ class Dashboard:
             self._add_runner(serial, index)
         self.runner = ActiveRunner(self.runners)
         self.root = tk.Tk()
-        self.root.title("Play2Win Autonomous Agent")
+        self.root.title("Play2Win Dashboard")
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
         width = max(860, min(1020, screen_w - 480))
@@ -117,8 +117,8 @@ class Dashboard:
         self._manual_ocr_trained_count = self._last_manual_ocr_training_count()
         self.status_var = tk.StringVar(value="Stopped")
         self.device_var = tk.StringVar(value=self._device_label(0))
-        self.ranked_access_var = tk.StringVar(value="Ranked input: locked")
-        self.launch_elapsed_var = tk.StringVar(value="This launch running: 00:00:00")
+        self.ranked_access_var = tk.StringVar(value="Ranked controls: locked")
+        self.launch_elapsed_var = tk.StringVar(value="This session running: 00:00:00")
         self.mode_var = tk.StringVar(value=MODE_LABELS.get(config.get('runtime_mode', 'automation'), MODE_LABELS['automation']))
         self.detail_var = tk.StringVar(value="Connect the authorized USB phone and press Start.")
         self.auto_var = tk.BooleanVar(value=self.runner.auto_restart)
@@ -334,7 +334,7 @@ class Dashboard:
         runner = item.get("_runner")
         if runner is not None:
             return runner.score_reader
-        from .score_reader import ScoreReader
+        from .ocr import ScoreReader
         return ScoreReader()
 
     def _log_score_review(self, item, message, *args):
@@ -455,7 +455,7 @@ class Dashboard:
         seconds = max(0, int(time.time() - self.launch_started_at))
         hours, remainder = divmod(seconds, 3600)
         minutes, seconds = divmod(remainder, 60)
-        self.launch_elapsed_var.set(f"This launch running: {hours:02d}:{minutes:02d}:{seconds:02d}")
+        self.launch_elapsed_var.set(f"This session running: {hours:02d}:{minutes:02d}:{seconds:02d}")
         self.root.after(1000, self._refresh_elapsed)
 
     def _discover_extra_devices(self):
@@ -521,7 +521,7 @@ class Dashboard:
                   style="AppSubtitle.TLabel").pack(anchor="w", pady=(1, 0))
         status_block = ttk.Frame(header)
         status_block.grid(row=0, column=1, sticky="e", padx=(12, 0))
-        ttk.Label(status_block, text="STATUS", style="MetricName.TLabel").grid(row=0, column=0, sticky="e")
+        ttk.Label(status_block, text="RUN STATUS", style="MetricName.TLabel").grid(row=0, column=0, sticky="e")
         ttk.Label(status_block, textvariable=self.status_var, font=("Segoe UI", 10, "bold"),
                   wraplength=230, justify="right").grid(row=1, column=0, sticky="e")
         ttk.Label(status_block, textvariable=self.mode_var, style="AppSubtitle.TLabel",
@@ -608,12 +608,12 @@ class Dashboard:
         selection = ttk.LabelFrame(frame, text="Mode and phone", padding=9, style="Section.TLabelframe")
         selection.grid(row=1, column=0, sticky="ew", pady=4)
         selection.columnconfigure(1, weight=1)
-        ttk.Label(selection, text="Mode").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Label(selection, text="Play mode").grid(row=0, column=0, sticky="w", pady=3)
         self.mode_box = ttk.Combobox(selection, textvariable=self.mode_var, values=tuple(MODE_LABELS.values()),
                                      state="readonly")
         self.mode_box.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=3)
         self.mode_box.bind("<<ComboboxSelected>>", self._mode_changed)
-        ttk.Label(selection, text="Phone").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Label(selection, text="Connected phone").grid(row=1, column=0, sticky="w", pady=3)
         self.device_box = ttk.Combobox(selection, textvariable=self.device_var,
                                        values=[self._device_label(i) for i in range(len(self.runners))],
                                        state="readonly")
@@ -682,13 +682,13 @@ class Dashboard:
         live.columnconfigure(1, weight=1)
         self.metric_labels = {}
         metric_groups = (
-            ("Game", (("device", "Phone"), ("state", "Game state"), ("current_score", "Verified score"),
-                      ("shields", "Shields"), ("decision", "Current action"),
-                      ("attempt_seconds", "Attempt time"), ("passages", "Obstacle passages"))),
-            ("Controller and capture", (("player", "Player position"), ("velocity", "Vertical speed"),
-                      ("risk", "Path risk · 0 low / 1 high"), ("fps", "Frames per second"),
-                      ("capture_age_ms", "Frame age · ms"), ("processing_ms", "Processing · ms"),
-                      ("tap_delivery", "Tap delivery · last 24h"), ("trajectory_memory", "Route examples"))),
+            ("Game", (("device", "Connected phone"), ("state", "Current game state"), ("current_score", "Verified score"),
+                      ("shields", "Shields remaining"), ("decision", "Current control action"),
+                      ("attempt_seconds", "Time in current attempt"), ("passages", "Obstacle passages"))),
+            ("Player movement and screen capture", (("player", "Player vertical position"), ("velocity", "Player vertical speed"),
+                      ("risk", "Estimated collision risk · 0 low / 1 high"), ("fps", "Screen capture rate · FPS"),
+                      ("capture_age_ms", "Latest frame age · ms"), ("processing_ms", "Decision processing time · ms"),
+                      ("tap_delivery", "Tap delivery rate · last 24 hours"), ("trajectory_memory", "Saved route patterns"))),
         )
         for column, (title, fields) in enumerate(metric_groups):
             group = ttk.LabelFrame(live, text=title, padding=7, style="Section.TLabelframe")
@@ -1069,7 +1069,7 @@ class Dashboard:
         log_path = ROOT / "logs" / f"train_{algorithm}.log"
         self._train_log = log_path.open("w", encoding="utf-8")
         self.training_proc = subprocess.Popen(
-            [sys.executable, "-m", "play2win.application", "--mode", "train",
+            [sys.executable, "-m", "play2win.main", "--mode", "train",
              "--algorithm", algorithm, "--timesteps", str(steps)],
             cwd=str(ROOT), stdout=self._train_log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1273,8 +1273,8 @@ class Dashboard:
 
         def worker():
             try:
-                from .score_reader import ScoreReader
-                from .score_digit_recognition import scan_pending_screenshots
+                from .ocr import ScoreReader
+                from .score_ocr import scan_pending_screenshots
                 results=scan_pending_screenshots(items,ScoreReader(),manual_scores,progress)
                 self.root.after(0,lambda values=results,r=runner,a=automatic,q=items:self._score_ocr_scan_finished(values,None,r,a,q))
             except Exception as exc:
@@ -1397,7 +1397,7 @@ class Dashboard:
 
         def worker():
             try:
-                from .score_digit_recognition import train_manual_corrections
+                from .score_ocr import train_manual_corrections
                 db_paths=[str(entry["path"]) for entry in self._history_entries()]
                 result=train_manual_corrections(db_paths=db_paths)
                 self.root.after(0,lambda:self._score_ocr_training_finished(result,None))
@@ -1546,7 +1546,7 @@ class Dashboard:
             return
         if score is None:
             try:
-                from .score_digit_recognition import predict_manual_model
+                from .score_ocr import predict_manual_model
                 suggestion=predict_manual_model(frame)
             except Exception:
                 suggestion=None

@@ -114,7 +114,7 @@ if (-not (Test-Path -LiteralPath $configPath)) {
     Copy-Item -LiteralPath $examplePath -Destination $configPath
     Write-Host 'Created local config.json from config.example.json.'
 }
-& $python -c "from play2win.config_loader import load_config; load_config(); print('Configuration and runtime folders are ready.')"
+& $python -c "from play2win.main_config import load_config; load_config(); print('Configuration and runtime folders are ready.')"
 if ($LASTEXITCODE -ne 0) { throw 'App configuration bootstrap failed.' }
 
 Write-Host ''

@@ -1,6 +1,6 @@
 import unittest
 
-from play2win.ranked_play_authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
+from play2win.authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
 
 
 class RankedAuthorizationTests(unittest.TestCase):
@@ -47,4 +47,4 @@ class RankedAuthorizationTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.application()
+    unittest.main()

@@ -1,6 +1,6 @@
 import unittest
 
-from play2win.attempt_database import AttemptStore
+from play2win.storage import AttemptStore
 
 
 class ScoreWindowTests(unittest.TestCase):
@@ -54,4 +54,4 @@ class ScoreWindowTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.application()
+    unittest.main()

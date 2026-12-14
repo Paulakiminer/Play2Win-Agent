@@ -9,9 +9,9 @@ import json,time
 from pathlib import Path
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.vec_env import DummyVecEnv,VecMonitor
-from .android_game_environment import AndroidGameBridge
-from .reinforcement_learning import Play2WinGymEnv,CHECKPOINTS
-from .config_loader import load_config
+from .device_env import AndroidGameBridge
+from .rl import Play2WinGymEnv,CHECKPOINTS
+from .main_config import load_config
 
 def _build(algorithm,env,cfg):
     common=dict(learning_rate=float(cfg.get('rl_learning_rate',3e-4)),gamma=.99,gae_lambda=.95,

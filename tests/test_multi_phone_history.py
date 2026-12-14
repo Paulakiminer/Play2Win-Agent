@@ -5,8 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from play2win.score_digit_recognition import scan_pending_screenshots
-from play2win.attempt_database import AttemptStore
+from play2win.score_ocr import scan_pending_screenshots
+from play2win.storage import AttemptStore
 
 
 class MultiPhoneHistoryTests(unittest.TestCase):
@@ -68,4 +68,4 @@ class MultiPhoneHistoryTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.application()
+    unittest.main()
