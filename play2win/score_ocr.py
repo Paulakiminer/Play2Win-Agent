@@ -1,6 +1,6 @@
 """Independent score digit CNN and verified screenshot dataset utilities."""
 from __future__ import annotations
-import argparse,csv,json,random,sqlite3,time
+import argparse,csv,json,random,sqlite3,time,hashlib
 from pathlib import Path
 import cv2,numpy as np
 ROOT=Path(__file__).resolve().parents[1]; DATA=ROOT/'data'/'score_ocr'; MODEL=ROOT/'checkpoints'/'ocr'
@@ -14,40 +14,68 @@ def _digit_net():
         def forward(self,x): return self.net(x)
     return Net()
 
-def collect_manual_corrections(db_path=ROOT/'data'/'play2win.sqlite3'):
-    """Build a separate digit manifest from human-corrected Ranked scores only."""
+def collect_manual_corrections(db_path=None,db_paths=None):
+    """Build a digit manifest from human-corrected scores on all phone DBs."""
     out_dir=DATA/'manual_corrections'; out_dir.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(f'file:{Path(db_path).resolve().as_posix()}?mode=ro',uri=True); c.row_factory=sqlite3.Row
-    rows=c.execute("SELECT id,score,result_image_path FROM attempts WHERE status='complete' AND mode='ranked' AND score_verified=1 AND score_source='manual_review' AND score IS NOT NULL ORDER BY id").fetchall(); c.close()
-    entries=[]; used=[]; skipped=[]
-    results=Path(db_path).resolve().parent/'results'
-    for row in rows:
-        aid=int(row['id']); text=str(int(row['score']))
-        path=Path(row['result_image_path']) if row['result_image_path'] else results/f'attempt_{aid}_result.png'
-        if not path.exists():
-            skipped.append({'attempt_id':aid,'reason':'result screenshot missing'}); continue
-        frame=cv2.imread(str(path))
-        if frame is None:
-            skipped.append({'attempt_id':aid,'reason':'result screenshot unreadable'}); continue
-        glyphs=segment_score(frame)
-        if len(glyphs)!=len(text):
-            skipped.append({'attempt_id':aid,'reason':f'digit segmentation count {len(glyphs)} != corrected score length {len(text)}'}); continue
-        used.append(aid)
-        for idx,(glyph,label) in enumerate(zip(glyphs,text)):
-            gp=out_dir/f'attempt_{aid}_{idx}_{label}.png'
-            if not cv2.imwrite(str(gp),glyph):
-                skipped.append({'attempt_id':aid,'reason':f'could not write digit crop {idx}'}); continue
-            entries.append([aid,idx,label,str(gp.resolve()),'manual_review'])
+    if db_paths is None:
+        if db_path is not None:
+            db_paths=[db_path]
+        else:
+            db_paths=[ROOT/'data'/'play2win.sqlite3']
+            mapping=ROOT/'data'/'device_databases.json'
+            try:
+                for relative in json.loads(mapping.read_text(encoding='utf-8')).values():
+                    db_paths.append(ROOT/relative)
+            except (OSError,ValueError,TypeError):
+                pass
+    elif isinstance(db_paths,(str,Path)):
+        db_paths=[db_paths]
+    unique={}
+    for candidate in db_paths:
+        resolved=Path(candidate).resolve()
+        unique.setdefault(str(resolved).casefold(),resolved)
+    entries=[]; used=[]; skipped=[]; manual_count=0
+    for resolved in unique.values():
+        if not resolved.is_file():
+            continue
+        db_key=hashlib.sha1(str(resolved).casefold().encode('utf-8')).hexdigest()[:10]
+        try:
+            c=sqlite3.connect(f'file:{resolved.as_posix()}?mode=ro',uri=True); c.row_factory=sqlite3.Row
+            rows=c.execute("SELECT id,score,result_image_path FROM attempts WHERE status='complete' AND mode='ranked' AND score_verified=1 AND score_source='manual_review' AND score IS NOT NULL ORDER BY id").fetchall(); c.close()
+        except sqlite3.Error as exc:
+            skipped.append({'database':str(resolved),'reason':f'database read error: {exc}'}); continue
+        manual_count+=len(rows)
+        results=resolved.parent/'results'
+        for row in rows:
+            aid=int(row['id']); text=str(int(row['score'])); attempt_key=f'{db_key}:{aid}'
+            path=Path(row['result_image_path']) if row['result_image_path'] else results/f'attempt_{aid}_result.png'
+            if not path.is_absolute():
+                path=ROOT/path
+            if not path.exists():
+                skipped.append({'database':str(resolved),'attempt_id':aid,'reason':'result screenshot missing'}); continue
+            frame=cv2.imread(str(path))
+            if frame is None:
+                skipped.append({'database':str(resolved),'attempt_id':aid,'reason':'result screenshot unreadable'}); continue
+            glyphs=segment_score(frame)
+            if len(glyphs)!=len(text):
+                skipped.append({'database':str(resolved),'attempt_id':aid,'reason':f'digit segmentation count {len(glyphs)} != corrected score length {len(text)}'}); continue
+            used.append(attempt_key)
+            for idx,(glyph,label) in enumerate(zip(glyphs,text)):
+                gp=out_dir/f'{db_key}_attempt_{aid}_{idx}_{label}.png'
+                if not cv2.imwrite(str(gp),glyph):
+                    skipped.append({'database':str(resolved),'attempt_id':aid,'reason':f'could not write digit crop {idx}'}); continue
+                entries.append([db_key,aid,idx,label,str(gp.resolve()),'manual_review'])
     manifest=out_dir/'labels.csv'
     with manifest.open('w',newline='',encoding='utf-8') as f:
-        wr=csv.writer(f); wr.writerow(['attempt_id','digit_index','label','image_path','source']); wr.writerows(entries)
-    report={'source':'SQLite attempts with score_source=manual_review','manual_scores_found':len(rows),
+        wr=csv.writer(f); wr.writerow(['database_key','attempt_id','digit_index','label','image_path','source']); wr.writerows(entries)
+    report={'source':'all configured phone databases; SQLite attempts with score_source=manual_review',
+            'manual_scores_found':manual_count,
             'attempts_used':len(set(used)),'digit_samples':len(entries),'skipped_attempts':skipped,
             'manifest':str(manifest.resolve())}
     (out_dir/'collection_report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     return report
 
-def train_manual_corrections(epochs=30,seed=31):
+def train_manual_corrections(epochs=30,seed=31,db_paths=None):
     """Train/evaluate a grouped holdout model from manual corrections.
 
     Attempt IDs are split as groups to prevent digits from one screenshot
@@ -57,7 +85,7 @@ def train_manual_corrections(epochs=30,seed=31):
     import torch
     from torch import nn
     from torch.utils.data import DataLoader,TensorDataset
-    collection=collect_manual_corrections(); manifest=Path(collection['manifest'])
+    collection=collect_manual_corrections(db_paths=db_paths); manifest=Path(collection['manifest'])
     rows=list(csv.DictReader(manifest.open(encoding='utf-8')))
     if len(rows)<100 or collection['attempts_used']<20:
         raise RuntimeError(f"Need >=20 corrected screenshots and >=100 digit crops; found {collection['attempts_used']} screenshots, {len(rows)} digits")
@@ -68,7 +96,9 @@ def train_manual_corrections(epochs=30,seed=31):
         if im is None or im.shape!=(36,28):
             invalid.append(row['image_path']); continue
         data.append(im.astype(np.float32)[None]/255.); labels.append(int(row['label']))
-        groups.append(int(row['attempt_id'])); order.append((int(row['attempt_id']),int(row['digit_index'])))
+        aid=int(row['attempt_id']); db_key=row.get('database_key','')
+        group_key=f"{db_key}:{aid}"
+        groups.append(group_key); order.append((group_key,db_key,aid,int(row['digit_index'])))
     if len(data)<100: raise RuntimeError(f'Only {len(data)} readable digit crops remain after loading')
     X=torch.tensor(np.asarray(data)); y=torch.tensor(labels,dtype=torch.long); groups=np.asarray(groups)
     aids=sorted(set(groups.tolist())); random.Random(seed).shuffle(aids)
@@ -84,15 +114,16 @@ def train_manual_corrections(epochs=30,seed=31):
     with torch.no_grad(): pred=model(X[va]).argmax(1).numpy()
     yv=y[va].numpy(); digit_accuracy=float((pred==yv).mean()) if len(yv) else None
     heldout=[]
-    for position,(aid,digit_index) in enumerate([order[i] for i in np.flatnonzero(va.numpy())]):
-        heldout.append((aid,digit_index,int(yv[position]),int(pred[position])))
+    for position,(group_key,db_key,aid,digit_index) in enumerate([order[i] for i in np.flatnonzero(va.numpy())]):
+        heldout.append((group_key,db_key,aid,digit_index,int(yv[position]),int(pred[position])))
     grouped={}
-    for aid,idx,truth,guess in heldout: grouped.setdefault(aid,[]).append((idx,truth,guess))
+    for group_key,db_key,aid,idx,truth,guess in heldout:
+        grouped.setdefault(group_key,{'database_key':db_key,'attempt_id':aid,'digits':[]})['digits'].append((idx,truth,guess))
     mismatches=[]; correct=0
-    for aid,items in sorted(grouped.items()):
-        items.sort(); truth=''.join(str(x[1]) for x in items); guess=''.join(str(x[2]) for x in items)
+    for group_key,record in sorted(grouped.items()):
+        items=record['digits']; items.sort(); truth=''.join(str(x[1]) for x in items); guess=''.join(str(x[2]) for x in items)
         if truth==guess: correct+=1
-        else: mismatches.append({'attempt_id':aid,'truth':truth,'predicted':guess})
+        else: mismatches.append({'database_key':record['database_key'],'attempt_id':record['attempt_id'],'truth':truth,'predicted':guess})
     full_accuracy=correct/len(grouped) if grouped else None
     MODEL.mkdir(parents=True,exist_ok=True)
     stamp=time.strftime('%Y%m%d_%H%M%S'); checkpoint=MODEL/f'score_cnn_manual_{stamp}.pt'
@@ -164,7 +195,9 @@ def scan_pending_screenshots(items,score_reader,manual_scores,progress=None):
     results=[]; total=len(items)
     for index,item in enumerate(items,1):
         aid=int(item['id']); path=item.get('result_image_path'); image_source=str(item.get('image_source','missing'))
+        database_key=item.get('_database_key')
         row={'attempt_id':aid,'path':path,'image_source':image_source,'score':None,
+             'database_key':database_key,
              'source':None,'detail':'','status':'no_screenshot'}
         if path:
             try:
@@ -173,16 +206,21 @@ def scan_pending_screenshots(items,score_reader,manual_scores,progress=None):
                     row['status']='image_error'; row['detail']='Screenshot could not be decoded.'
                 else:
                     score,source,detail=score_reader.read_ranked_candidate(frame)
-                    row.update(score=score,source=source,detail=detail)
+                    evidence=score_reader.verification_evidence(source,score) if score is not None else ()
+                    row.update(score=score,source=source,detail=detail,evidence=list(evidence))
                     if score is None:
                         row['status']='unreadable'
-                    elif score in manual_scores and image_source=='result':
-                        row['status']='duplicate_match'
-                        row['matched_attempt_id']=int(manual_scores[score][0])
-                    elif score in manual_scores:
-                        row['status']='matching_value_nonresult_image'
+                    elif image_source=='result' and evidence:
+                        row['status']='consensus_match'
                     else:
-                        row['status']='candidate_needs_review'
+                        score_index = manual_scores.get(database_key, manual_scores) if database_key else manual_scores
+                        if score in score_index and image_source=='result':
+                            row['status']='duplicate_match'
+                            row['matched_attempt_id']=int(score_index[score][0])
+                        elif score in score_index:
+                            row['status']='matching_value_nonresult_image'
+                        else:
+                            row['status']='candidate_needs_review'
             except Exception as exc:
                 row['status']='ocr_error'; row['detail']=str(exc)[:500]
         results.append(row)

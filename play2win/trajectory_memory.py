@@ -27,6 +27,7 @@ class TrajectoryMemory:
         self.store=store
         self.hours=max(1,int(hours))
         self.examples=[]
+        self._examples_by_gate={}
         self.attempt_count=0
         self.last_refresh=0.0
         self.refresh()
@@ -61,6 +62,16 @@ class TrajectoryMemory:
                            "quality":max(0.0,min(1.0,quality)),"score":score,
                            "score_verified":score_verified,"passages":gates})
         self.examples=memory
+        # The real-time controller asks for advice at frame rate. Most stored
+        # examples belong to unrelated gate numbers, so index once at refresh
+        # rather than scanning and re-filtering the entire history each frame.
+        # Lists preserve the original database order, keeping tie-breaking and
+        # recommendations identical to the previous implementation.
+        by_gate={}
+        for sample in memory:
+            gate=int(sample["context"].get("gate_index",-1))
+            by_gate.setdefault(gate,[]).append(sample)
+        self._examples_by_gate=by_gate
         self.attempt_count=len({r["attempt_id"] for r in memory})
         self.last_refresh=time.time()
         return {"examples":len(memory),"attempts":self.attempt_count,"hours":self.hours,
@@ -87,10 +98,8 @@ class TrajectoryMemory:
             return None
         neighbors=[]
         gate=int(features.get("gate_index",-1))
-        for sample in self.examples:
+        for sample in self._examples_by_gate.get(gate,()):
             ctx=sample["context"]
-            if int(ctx.get("gate_index",-2))!=gate:
-                continue
             dist2=0.0
             for key in FEATURES:
                 value=ctx.get(key)

@@ -11,6 +11,7 @@ import ctypes
 import ctypes.wintypes
 import queue
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -34,6 +35,8 @@ class ScrcpyCapture:
         self.client_size: tuple[int, int] | None = None
         self._wgc: WindowsCapture | None = None
         self._wgc_control = None
+        self._lifecycle_lock = threading.RLock()
+        self.screen_off = bool(config.get("turn_screen_off", False))
 
     def on_frame_arrived(self, frame, control) -> None:
         if self._stop:
@@ -81,6 +84,10 @@ class ScrcpyCapture:
             self.log("%s", self._last_error)
 
     def start(self):
+        with self._lifecycle_lock:
+            return self._start_unlocked()
+
+    def _start_unlocked(self):
         if self.proc and self.proc.poll() is None:
             return
         scrcpy = resolve_tool("scrcpy", self.config.get("scrcpy_path", ""))
@@ -88,8 +95,12 @@ class ScrcpyCapture:
         y = int(self.config.get("capture_offscreen_y", 5000))
         args = [scrcpy, "--window-title", self.title, "--max-size",
                 str(self.config.get("max_size", 1080)), "--max-fps",
-                str(self.config.get("max_fps", 60)), "--no-audio", "--stay-awake",
+                str(self.config.get("max_fps", 60)), "--no-audio",
                 "--window-x", str(x), "--window-y", str(y)]
+        if self.screen_off:
+            args.append("--turn-screen-off")
+        else:
+            args.append("--stay-awake")
         if self.device.serial:
             args += ["--serial", self.device.serial]
         self._stop = False
@@ -136,19 +147,40 @@ class ScrcpyCapture:
             self.frames.put_nowait(first)
         except queue.Full:
             pass
-        self.log("scrcpy video captured off-screen via Windows Graphics Capture (%dx%d); desktop is unobstructed",
-                 self.rect["width"], self.rect["height"])
+        self.log("scrcpy video captured off-screen via Windows Graphics Capture (%dx%d); desktop is unobstructed%s",
+                 self.rect["width"], self.rect["height"],
+                 "; phone display is off with -S while the mirror remains live" if self.screen_off else "")
 
     def read(self):
-        if not self.proc or self.proc.poll() is not None:
-            raise RuntimeError("scrcpy stream is not running")
-        try:
-            return self.frames.get(timeout=1.0)
-        except queue.Empty as exc:
-            detail = f": {self._last_error}" if self._last_error else ""
-            raise TimeoutError(f"No fresh phone frame arrived within 1 second{detail}") from exc
+        with self._lifecycle_lock:
+            if not self.proc or self.proc.poll() is not None:
+                raise RuntimeError("scrcpy stream is not running")
+            try:
+                return self.frames.get(timeout=1.0)
+            except queue.Empty as exc:
+                detail = f": {self._last_error}" if self._last_error else ""
+                raise TimeoutError(f"No fresh phone frame arrived within 1 second{detail}") from exc
+
+    def set_screen_off(self, enabled: bool):
+        """Restart only the scrcpy mirror with -S; the game and ADB stay alive."""
+        with self._lifecycle_lock:
+            enabled = bool(enabled)
+            self.screen_off = enabled
+            self.config["turn_screen_off"] = enabled
+            self._close_unlocked()
+            while True:
+                try:
+                    self.frames.get_nowait()
+                except queue.Empty:
+                    break
+            self._start_unlocked()
+            return enabled
 
     def close(self):
+        with self._lifecycle_lock:
+            self._close_unlocked()
+
+    def _close_unlocked(self):
         self._stop = True
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()

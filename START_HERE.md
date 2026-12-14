@@ -2,7 +2,7 @@
 
 ## First launch on Windows
 
-1. Clone or download this private repository. Install **Python 3.13** with the Python Launcher (`py`) enabled.
+1. Clone or download this public repository. Install **Python 3.13** with the Python Launcher (`py`) enabled.
 2. Connect and unlock the Android phone, enable USB debugging, and accept its authorization prompt.
 3. From PowerShell in the project folder, run the launcher:
 
@@ -39,6 +39,7 @@ AI policy mode needs a policy checkpoint; the repository does not include a prom
 - **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to apply the schedule to an active run.
 - **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
 - The History tab labels verified score for the last 24 hours, since this program started, and unverified scores separately.
+- The custom score range sums both configured phone databases. **Review unverified scores — all phones** steps through retained screenshots for both phones, including a disconnected phone, and saves each correction to its source database.
 
 ## Troubleshooting
 
