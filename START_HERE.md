@@ -11,7 +11,7 @@
    ```
 
    On first launch it runs `setup.ps1`: creates `.venv`, installs `requirements.txt`, downloads the pinned scrcpy Windows build into `tools\scrcpy`, and uses ADB from `PATH` or offers to download Android Platform-Tools from Google. If it asks, type `YES` only if you accept Google's Android SDK terms. Setup creates the ignored local `config.json` from `config.example.json`.
-4. The dashboard opens. The example config does not send Ranked input by default (`ranked_automation_permitted=false`, `auto_start=false`). Click **START** and enable Ranked input only if the game rules authorize it.
+4. The dashboard opens. The example config does not send Ranked input by default (`ranked_automation_permitted=false`, `auto_start=false`). Click **START**, then check the single authorization box only if you have confirmed the game rules allow automated Ranked play. That checkbox saves both required authorization settings; unchecking it disables Ranked input.
 
 The app captures the scrcpy window off-screen through Windows Graphics Capture; it does not scan the desktop, and you do not need to keep a mirror overlay visible. The dashboard preview is optional.
 

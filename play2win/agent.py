@@ -16,6 +16,7 @@ from pathlib import Path
 import cv2
 
 from .capture import ScrcpyCapture
+from .authorization import ranked_input_allowed
 from .controller import PredictiveController
 from .device import AndroidDevice
 from .physics import PhysicsModel
@@ -113,7 +114,7 @@ class AgentRunner:
         self.current_decision=None
         self.auto_restart=bool(config.get("auto_restart",True))
         self.runtime_mode=config.get('runtime_mode','observation')
-        self.automation_allowed=bool(config.get('ranked_automation_permitted',False)) and bool(config.get('ranked_rules_authorize_automation',False)) and config.get('game_mode')=='ranked' and self.runtime_mode in ('automation','ai')
+        self.automation_allowed=ranked_input_allowed(config, self.runtime_mode)
         self.debug=bool(config.get("debug_overlay",True))
         self.completed=0
         self.status="Stopped"
@@ -385,7 +386,7 @@ class AgentRunner:
     def set_runtime_mode(self,mode:str):
         if mode not in ('observation','automation','ai'):raise ValueError(f'Unsupported runtime mode: {mode}')
         self.runtime_mode=mode; self.config['runtime_mode']=mode
-        self.automation_allowed=bool(self.config.get('ranked_automation_permitted',False)) and bool(self.config.get('ranked_rules_authorize_automation',False)) and self.config.get('game_mode')=='ranked' and mode in ('automation','ai')
+        self.automation_allowed=ranked_input_allowed(self.config, mode)
         if mode=='ai' and not self.learned_policy:
             self.status='AI selected but no checkpoint is loaded'
             self.log('AI mode selected without a policy checkpoint; gameplay input will not start')

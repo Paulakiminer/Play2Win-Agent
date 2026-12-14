@@ -74,7 +74,7 @@ Additional entry points:
 - **Automation (Ranked)** — heuristic physics/risk controller with ADB input, popup recovery, game restart, and score auditing.
 - **AI (Ranked, learned policy)** — loaded PPO-family policy chooses WAIT/TAP. If no checkpoint loads, AI mode refuses to start rather than silently running the heuristic.
 
-The Control tab changes the active mode immediately. The selected mode and active action policy are shown on the dashboard. Ranked taps require the explicit authorization toggle and `ranked_automation_permitted` configuration. Practice is never selected.
+The Control tab changes the active mode immediately. The selected mode and active action policy are shown on the dashboard. Ranked taps require the checkbox confirming that the game rules permit automation. Checking it sets and saves both authorization flags together; unchecking it disables Ranked taps. Practice is never selected.
 
 When OCR identifies the exact **No Active Contest** notice, the runner taps its detected OK button. If the color-based button detector misses it, the known centered OK-button position is used only for that exact recognized notice; unknown dialogs remain untouched. Each recovery tap and target source is logged.
 

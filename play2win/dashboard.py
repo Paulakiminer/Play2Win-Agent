@@ -16,6 +16,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import cv2
 
 from .agent import AgentRunner
+from .authorization import ranked_input_allowed, set_ranked_authorization
 
 ROOT = Path(__file__).resolve().parents[1]
 MODE_LABELS = {"automation": "Automation (Ranked)", "ai": "AI (Ranked, learned policy)"}
@@ -148,7 +149,7 @@ class Dashboard:
         ttk.Button(buttons, text="Pause / Resume", command=self.runner.pause).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(buttons, text="Stop", command=self.runner.stop).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(frame, text="Restart attempt", command=self.runner.request_restart).grid(row=4, column=0, sticky="ew", pady=4)
-        ttk.Checkbutton(frame, text="I authorize automated Ranked play on this device",
+        ttk.Checkbutton(frame, text="I confirm the game rules allow automated Ranked play and authorize it on this device",
                         variable=self.auth_var, command=self._set_authorization).grid(row=5, column=0, sticky="w")
         ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
                         command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=6, column=0, sticky="w", pady=2)
@@ -380,12 +381,21 @@ class Dashboard:
         self._refresh_run_limit_status()
 
     def _set_authorization(self):
-        value = bool(self.auth_var.get())
-        self.runner.config["ranked_automation_permitted"] = value
-        rules_permit = bool(self.config.get("ranked_rules_authorize_automation", False))
-        self.runner.automation_allowed = value and rules_permit and self.config.get("game_mode") == "ranked" and \
-            self.runner.runtime_mode in ("automation", "ai")
-        self.runner.log("Ranked input permission %s", "active" if self.runner.automation_allowed else "disabled; rule authorization not established")
+        value = set_ranked_authorization(self.config, self.auth_var.get())
+        set_ranked_authorization(self.runner.config, value)
+        self.runner.automation_allowed = ranked_input_allowed(self.runner.config, self.runner.runtime_mode)
+        try:
+            (ROOT / "config.json").write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+            saved = "saved"
+        except OSError as exc:
+            saved = f"session only; could not save config: {exc}"
+        if self.runner.automation_allowed:
+            self.runner.status = "Ranked input authorized"
+            self.detail_var.set(f"Game-rules confirmation and Ranked input authorization active; {saved}.")
+            self.runner.log("Ranked input authorization enabled (%s)", saved)
+        else:
+            self.detail_var.set("Ranked input disabled. Confirm the game rules and authorize Ranked play before starting.")
+            self.runner.log("Ranked input authorization disabled (%s)", saved)
         self._update_banner()
 
     def _update_banner(self):
