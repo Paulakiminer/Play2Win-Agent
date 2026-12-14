@@ -6,10 +6,16 @@ from __future__ import annotations
 def ranked_input_allowed(config: dict, runtime_mode: str | None = None) -> bool:
     mode = runtime_mode or config.get("runtime_mode", "observation")
     return (
-        bool(config.get("ranked_automation_permitted", False))
-        and bool(config.get("ranked_rules_authorize_automation", False))
+        ranked_authorization_checked(config)
         and config.get("game_mode", "ranked") == "ranked"
         and mode in ("automation", "ai")
+    )
+
+
+def ranked_authorization_checked(config: dict) -> bool:
+    return (
+        bool(config.get("ranked_automation_permitted", False))
+        and bool(config.get("ranked_rules_authorize_automation", False))
     )
 
 

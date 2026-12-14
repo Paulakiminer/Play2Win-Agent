@@ -16,7 +16,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import cv2
 
 from .agent import AgentRunner
-from .authorization import ranked_input_allowed, set_ranked_authorization
+from .authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
 
 ROOT = Path(__file__).resolve().parents[1]
 MODE_LABELS = {"automation": "Automation (Ranked)", "ai": "AI (Ranked, learned policy)"}
@@ -65,7 +65,7 @@ class Dashboard:
         self.hide_video_preview_var = tk.BooleanVar(value=bool(
             self.runner.store.get_setting("hide_video_preview",config.get("hide_video_preview",True))))
         self.runner.show_video_preview = not self.hide_video_preview_var.get()
-        self.auth_var = tk.BooleanVar(value=bool(config.get("ranked_automation_permitted", False)))
+        self.auth_var = tk.BooleanVar(value=ranked_authorization_checked(config))
         self.max_attempts = tk.IntVar(value=int(config.get("max_attempts", 0)))
         self.delay = tk.DoubleVar(value=float(config.get("attempt_delay_s", 1.5)))
         self.run_minutes = tk.IntVar(value=int(config.get("run_duration_minutes", 0)))

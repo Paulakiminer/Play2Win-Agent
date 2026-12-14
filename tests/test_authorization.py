@@ -1,6 +1,6 @@
 import unittest
 
-from play2win.authorization import ranked_input_allowed, set_ranked_authorization
+from play2win.authorization import ranked_authorization_checked, ranked_input_allowed, set_ranked_authorization
 
 
 class RankedAuthorizationTests(unittest.TestCase):
@@ -19,6 +19,14 @@ class RankedAuthorizationTests(unittest.TestCase):
         set_ranked_authorization(config, True)
         set_ranked_authorization(config, False)
         self.assertFalse(ranked_input_allowed(config))
+
+    def test_partial_legacy_authorization_is_shown_unchecked(self):
+        config = self.base_config()
+        config["ranked_automation_permitted"] = True
+        self.assertFalse(ranked_authorization_checked(config))
+        set_ranked_authorization(config, True)
+        self.assertTrue(ranked_authorization_checked(config))
+        self.assertTrue(ranked_input_allowed(config))
 
     def test_practice_and_observation_never_enable_ranked_input(self):
         config = self.base_config()
