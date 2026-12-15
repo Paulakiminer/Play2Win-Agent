@@ -11,13 +11,6 @@ from dataclasses import dataclass
 from .phase1 import NO_CONSOLE, check_device, resolve_tool, run_checked
 
 
-def online_devices(adb: str) -> list[str]:
-    """Return authorized ADB serials without assuming there is only one phone."""
-    devices = run_checked([adb, "devices", "-l"])
-    return [parts[0] for line in devices.splitlines()[1:]
-            if len(parts := line.split()) >= 2 and parts[1] == "device"]
-
-
 @dataclass
 class DeviceInfo:
     serial: str
@@ -84,13 +77,7 @@ class AndroidDevice:
         return run_checked([self.adb, *args], timeout=timeout)
 
     def connect(self) -> DeviceInfo:
-        configured_serial = self.config.get("device_serial")
-        if configured_serial:
-            if configured_serial not in online_devices(self.adb):
-                raise RuntimeError(f"Configured Android device {configured_serial} is not connected/authorized")
-            self.serial = str(configured_serial)
-        else:
-            self.serial = check_device(self.adb)
+        self.serial = check_device(self.adb)
         model = self.command("shell", "getprop", "ro.product.model")
         size = self.command("shell", "wm", "size")
         density = self.command("shell", "wm", "density")
@@ -182,59 +169,10 @@ class AndroidDevice:
             self.command("shell", "input", "keyevent", "KEYCODE_WAKEUP", timeout=3)
             time.sleep(.5)
 
-    def turn_screen_off(self) -> str:
-        """Put only this device's physical display to sleep, without toggling it."""
-        if not self.serial:
-            self.connect()
-        self.command("shell", "input", "keyevent", "KEYCODE_SLEEP", timeout=4)
-        # Verify the requested state instead of reporting success on a missed key event.
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            state = self.command("shell", "dumpsys", "power", timeout=5)
-            if re.search(r"mWakefulness=Asleep|Display Power: state=OFF", state):
-                return "off"
-            time.sleep(.25)
-        raise RuntimeError(f"{self.serial}: Android did not report the display asleep after KEYCODE_SLEEP")
-
-    def power_off(self, timeout: float = 45.0) -> str:
-        """Power Android down and confirm that its ADB transport disappears.
-
-        This is intentionally distinct from ``turn_screen_off``: it ends the
-        Android session and requires the physical power button to start it
-        again. A failure to issue or verify the shutdown is reported to the
-        caller so a host computer is not shut down on an unconfirmed state.
-        """
-        if not self.serial:
-            raise RuntimeError("Cannot power off Android without a selected ADB serial")
-        serial = self.serial
-        if serial not in online_devices(self.adb):
-            raise RuntimeError(f"{serial}: phone is not online/authorized over ADB; power-off is unconfirmed")
-        command_error = None
-        try:
-            # Android's shell reboot command may drop its own ADB connection
-            # before the process can return a successful exit status.
-            self.command("shell", "reboot", "-p", timeout=8)
-        except Exception as exc:
-            command_error = exc
-        deadline = time.monotonic() + max(1.0, float(timeout))
-        while time.monotonic() < deadline:
-            try:
-                if serial not in online_devices(self.adb):
-                    self.log("Android power-off verified: %s is no longer online", serial)
-                    return serial
-            except Exception as exc:
-                command_error = command_error or exc
-            time.sleep(.5)
-        detail = f"; reboot command reported: {command_error}" if command_error else ""
-        raise TimeoutError(f"{serial}: Android stayed online; refusing to claim power-off{detail}")
-
     def ensure_game_foreground(self, force_restart: bool = False, timeout: float = 30) -> None:
         """Wake, launch and verify the configured game before gameplay input is sent."""
         package = self.config["package_name"]
-        # If the user selected scrcpy screen-off mode, preserve that display
-        # state; the game can stay foreground while scrcpy streams its frames.
-        if not self.config.get("turn_screen_off", False):
-            self.wake_display()
+        self.wake_display()
         if self.is_locked():
             raise DeviceLockedError("Phone is locked; unlock the Redmi Note 9 Pro to continue")
         if force_restart:

@@ -2,7 +2,7 @@
 
 ## First launch on Windows
 
-1. Clone or download this public repository. Install **Python 3.13** with the Python Launcher (`py`) enabled.
+1. Clone or download this private repository. Install **Python 3.13** with the Python Launcher (`py`) enabled.
 2. Connect and unlock the Android phone, enable USB debugging, and accept its authorization prompt.
 3. From PowerShell in the project folder, run the launcher:
 
@@ -11,7 +11,7 @@
    ```
 
    On first launch it runs `setup.ps1`: creates `.venv`, installs `requirements.txt`, downloads the pinned scrcpy Windows build into `tools\scrcpy`, and uses ADB from `PATH` or offers to download Android Platform-Tools from Google. If it asks, type `YES` only if you accept Google's Android SDK terms. Setup creates the ignored local `config.json` from `config.example.json`.
-4. The dashboard opens. The example config does not send Ranked input by default (`ranked_automation_permitted=false`, `auto_start=false`). Click **START**, then check the single authorization box only if you have confirmed the game rules allow automated Ranked play. That checkbox saves both required authorization settings; unchecking it disables Ranked input.
+4. The dashboard opens. The example config does not send Ranked input by default (`ranked_automation_permitted=false`, `auto_start=false`). Click **START** and enable Ranked input only if the game rules authorize it.
 
 The app captures the scrcpy window off-screen through Windows Graphics Capture; it does not scan the desktop, and you do not need to keep a mirror overlay visible. The dashboard preview is optional.
 
@@ -39,7 +39,6 @@ AI policy mode needs a policy checkpoint; the repository does not include a prom
 - **End after (minutes)** sets a run time limit; zero means unlimited. Press **Apply** to apply the schedule to an active run.
 - **Shut down this computer when timed run ends** is off by default. When enabled, Windows schedules shutdown with 60 seconds to cancel using `shutdown /a`.
 - The History tab labels verified score for the last 24 hours, since this program started, and unverified scores separately.
-- The custom score range sums both configured phone databases. **Review unverified scores — all phones** steps through retained screenshots for both phones, including a disconnected phone, and saves each correction to its source database.
 
 ## Troubleshooting
 

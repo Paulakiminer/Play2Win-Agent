@@ -25,7 +25,7 @@ The dashboard can run either, and reports which one is actually in control.
 
 ## Setup
 
-Windows 10/11, Python 3.13 with the `py` launcher, an Android phone with USB debugging, and access to this public repository.
+Windows 10/11, Python 3.13 with the `py` launcher, an Android phone with USB debugging, and access to this private repository.
 
 For a fresh download, install Python 3.13, connect and unlock the phone, then run `Start-Play2Win.bat` from the project folder. On first launch the included `setup.ps1` creates the virtual environment, installs `requirements.txt`, installs the pinned scrcpy build under `tools\scrcpy`, and uses ADB from `PATH` or offers to download Android Platform-Tools directly from Google. That download requires you to type `YES` to accept Google's Android SDK terms. Setup creates the ignored local `config.json` from the tracked `config.example.json`; it does not overwrite an existing local config.
 
@@ -74,9 +74,7 @@ Additional entry points:
 - **Automation (Ranked)** — heuristic physics/risk controller with ADB input, popup recovery, game restart, and score auditing.
 - **AI (Ranked, learned policy)** — loaded PPO-family policy chooses WAIT/TAP. If no checkpoint loads, AI mode refuses to start rather than silently running the heuristic.
 
-The Control tab changes the active mode immediately. The selected mode and active action policy are shown on the dashboard. Ranked taps require the checkbox confirming that the game rules permit automation. Checking it sets and saves both authorization flags together; unchecking it disables Ranked taps. Practice is never selected.
-
-History includes every configured phone database, even when a phone is disconnected. The custom Ranked score range sums the selected time window across those phones. The unverified-score review queue combines retained screenshots, labels each item with its source phone, and saves corrections only to that phone's database.
+The Control tab changes the active mode immediately. The selected mode and active action policy are shown on the dashboard. Ranked taps require the explicit authorization toggle and `ranked_automation_permitted` configuration. Practice is never selected.
 
 When OCR identifies the exact **No Active Contest** notice, the runner taps its detected OK button. If the color-based button detector misses it, the known centered OK-button position is used only for that exact recognized notice; unknown dialogs remain untouched. Each recovery tap and target source is logged.
 

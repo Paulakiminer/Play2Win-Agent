@@ -2,15 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
+from .main_config import ROOT, load_config
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_config() -> dict:
-    return json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 
 
 def run_training(args) -> None:

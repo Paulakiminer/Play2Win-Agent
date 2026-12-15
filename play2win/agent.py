@@ -16,7 +16,6 @@ from pathlib import Path
 import cv2
 
 from .capture import ScrcpyCapture
-from .authorization import ranked_input_allowed
 from .controller import PredictiveController
 from .device import AndroidDevice
 from .physics import PhysicsModel
@@ -51,14 +50,11 @@ class AgentRunner:
         self.config=config
         self.logger=make_logger()
         self.store=AttemptStore(ROOT/config.get("database", "data/play2win.sqlite3"))
-        self.config["turn_screen_off"]=bool(self.store.get_setting(
-            "scrcpy_screen_off",self.config.get("turn_screen_off",False)))
-        self.launch_started_at=time.time()
         self.trajectory_memory=TrajectoryMemory(self.store,hours=24)
         self._memory_attempts_since_refresh=0
         # This counter is scoped to the current application launch, not to the
         # lifetime of the persistent SQLite database.
-        self.store.set_setting("program_started_at", self.launch_started_at)
+        self.store.set_setting("program_started_at", time.time())
         self.device=AndroidDevice(config,self.log)
         self._input_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-adb-input")
         self._image_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="play2win-image-writer")
@@ -117,7 +113,7 @@ class AgentRunner:
         self.current_decision=None
         self.auto_restart=bool(config.get("auto_restart",True))
         self.runtime_mode=config.get('runtime_mode','observation')
-        self.automation_allowed=ranked_input_allowed(config, self.runtime_mode)
+        self.automation_allowed=bool(config.get('ranked_automation_permitted',False)) and bool(config.get('ranked_rules_authorize_automation',False)) and config.get('game_mode')=='ranked' and self.runtime_mode in ('automation','ai')
         self.debug=bool(config.get("debug_overlay",True))
         self.completed=0
         self.status="Stopped"
@@ -389,7 +385,7 @@ class AgentRunner:
     def set_runtime_mode(self,mode:str):
         if mode not in ('observation','automation','ai'):raise ValueError(f'Unsupported runtime mode: {mode}')
         self.runtime_mode=mode; self.config['runtime_mode']=mode
-        self.automation_allowed=ranked_input_allowed(self.config, mode)
+        self.automation_allowed=bool(self.config.get('ranked_automation_permitted',False)) and bool(self.config.get('ranked_rules_authorize_automation',False)) and self.config.get('game_mode')=='ranked' and mode in ('automation','ai')
         if mode=='ai' and not self.learned_policy:
             self.status='AI selected but no checkpoint is loaded'
             self.log('AI mode selected without a policy checkpoint; gameplay input will not start')
@@ -404,27 +400,6 @@ class AgentRunner:
     def _start_capture(self):
         self.capture=ScrcpyCapture(self.config,self.device,self.log)
         self.capture.start()
-
-    def set_phone_screen_off(self, enabled: bool):
-        """Use scrcpy -S while keeping game execution and mirror capture active."""
-        enabled=bool(enabled)
-        self.config["turn_screen_off"]=enabled
-        self.store.set_setting("scrcpy_screen_off",enabled)
-        if not self.device.serial:
-            self.device.connect()
-        if self.capture is not None:
-            if not enabled:
-                self.device.wake_display()
-            self.capture.set_screen_off(enabled)
-        elif enabled:
-            # Persist the preference and sleep the panel now; the next scrcpy
-            # launch will also carry -S so the mirror stays live while dark.
-            self.device.turn_screen_off()
-        else:
-            self.device.wake_display()
-        self.log("Phone display %s for %s; game process is left running",
-                 "off (-S mirror active)" if enabled else "on",self.device.serial)
-        return enabled
 
     def _open_attempt(self):
         if self.attempt_id is None:
@@ -517,7 +492,7 @@ class AgentRunner:
             # without evidence merely because the result card was not detected.
             result_frames.append(self._last_raw_frame.copy())
         if result_frames:
-            result_dir=ROOT/self.config.get("results_dir", "data/results")
+            result_dir=ROOT/"data"/"results"
             result_dir.mkdir(parents=True,exist_ok=True)
             image_path=(result_dir/f"attempt_{self.attempt_id}_result.png").resolve()
             if cv2.imwrite(str(image_path),result_frames[-1]):

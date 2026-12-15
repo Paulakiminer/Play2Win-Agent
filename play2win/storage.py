@@ -318,33 +318,6 @@ class AttemptStore:
         self.db.commit()
         return True
 
-    def verify_score_ocr_consensus(self, attempt_id:int, score:int, evidence,
-                                   source:str, detail:str=''):
-        """Promote a result-card score only when two distinct OCR fields agree."""
-        attempt_id=int(attempt_id); score=int(score)
-        allowed={'score_label_ocr','exact_score_glyphs','manual_cnn','gain_ocr'}
-        evidence=tuple(sorted(set(evidence or ()) & allowed))
-        if score<0 or score>10_000_000 or len(evidence)<2:
-            return False
-        if any(digit in str(score) for digit in '14') and not ({'score_label_ocr','gain_ocr'} & set(evidence)):
-            return False
-        row=self.db.execute("SELECT mode,status,score_verified,result_image_path FROM attempts WHERE id=?",
-                            (attempt_id,)).fetchone()
-        if row is None or row['mode']!='ranked' or row['status']!='complete' or row['score_verified']:
-            return False
-        result_path=Path(row['result_image_path']) if row['result_image_path'] else self.path.resolve().parent/'results'/f'attempt_{attempt_id}_result.png'
-        if not result_path.is_file():
-            return False
-        self.db.execute("UPDATE attempts SET score=?,score_verified=1,score_source='ocr_consensus_auto' WHERE id=?",
-                        (score,attempt_id))
-        self.db.execute("INSERT INTO events(attempt_id,timestamp,kind,detail) VALUES(?,?,?,?)",
-                        (attempt_id,time.time(),'score_ocr_consensus_auto',json.dumps({
-                            'score':score,'evidence':evidence,'ocr_source':source,
-                            'ocr_detail':detail[:500]
-                        })))
-        self.db.commit()
-        return True
-
     def record_ocr_scan_candidate(self,attempt_id:int,score:int,source:str,detail:str=''):
         """Store a non-verifying OCR suggestion for the manual review list."""
         attempt_id=int(attempt_id); score=int(score)
@@ -367,151 +340,6 @@ class AttemptStore:
     def get_setting(self,key,default=None):
         row=self.db.execute("SELECT value FROM settings WHERE key=?",(key,)).fetchone()
         return json.loads(row[0]) if row else default
-
-    @classmethod
-    def stats_from_path_readonly(cls, path, mode="ranked", since_started_at=None, now=None):
-        """Read a saved phone database without initializing or modifying it."""
-        resolved = Path(path).resolve()
-        uri = f"file:{resolved.as_posix()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=1.0)
-        conn.row_factory = sqlite3.Row
-        store = object.__new__(cls)
-        store.path = resolved
-        store.db = conn
-        end = time.time() if now is None else float(now)
-        try:
-            result = store.stats(mode)
-            result["last_24h"] = store.score_period_stats(end - 86400, end, mode)
-            if since_started_at is not None:
-                result["since_program_start"] = store.score_period_stats(
-                    float(since_started_at), end, mode)
-            return result
-        finally:
-            conn.close()
-
-    @classmethod
-    def score_window_stats_from_path_readonly(cls, path, hours, mode="ranked", now=None):
-        """Read a custom score window from a saved phone database, read-only."""
-        try:
-            hours = int(hours)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Hours must be a whole number from 1 to 720") from exc
-        if hours < 1 or hours > 720:
-            raise ValueError("Hours must be between 1 and 720")
-        end = time.time() if now is None else float(now)
-        resolved = Path(path).resolve()
-        conn = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True, timeout=1.0)
-        conn.row_factory = sqlite3.Row
-        store = object.__new__(cls)
-        store.path = resolved
-        store.db = conn
-        try:
-            result = store.score_period_stats(end - hours * 3600, end, mode)
-            result["hours"] = hours
-            return result
-        finally:
-            conn.close()
-
-    @classmethod
-    def score_window_stats_from_paths_readonly(cls, paths, hours, mode="ranked", now=None):
-        """Aggregate a score window across distinct phone databases."""
-        unique = {}
-        for path in paths:
-            resolved = Path(path).resolve()
-            unique.setdefault(str(resolved).casefold(), resolved)
-        end = time.time() if now is None else float(now)
-        results = [cls.score_window_stats_from_path_readonly(path, hours, mode, end)
-                   for path in unique.values() if path.is_file()]
-        start = end - int(hours) * 3600
-        return {
-            "mode": mode, "hours": int(hours), "window_start": start, "window_end": end,
-            "phone_databases": len(results),
-            "completed_attempts": sum(r["completed_attempts"] for r in results),
-            "verified_points": sum(r["verified_points"] for r in results),
-            "verified_attempts": sum(r["verified_attempts"] for r in results),
-            "unverified_attempts": sum(r["unverified_attempts"] for r in results),
-        }
-
-    @classmethod
-    def unverified_score_queue_from_path_readonly(cls, path):
-        """Return screenshot-backed pending scores from a disconnected phone DB."""
-        resolved = Path(path).resolve()
-        conn = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True, timeout=1.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            rows = [dict(row) for row in conn.execute("""
-                SELECT id,started_at,ended_at,duration_s,score,score_source,cause,result_image_path
-                FROM attempts a WHERE mode='ranked' AND status='complete' AND score_verified=0
-                  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.attempt_id=a.id
-                                  AND e.kind='score_review_excluded_missing_screenshot')
-                ORDER BY ended_at DESC,id DESC
-            """)]
-            fallback_ids = []
-            legacy_result_dir = resolved.parent / "results"
-            for row in rows:
-                image = Path(row["result_image_path"]) if row.get("result_image_path") else legacy_result_dir / f"attempt_{row['id']}_result.png"
-                if not image.is_absolute():
-                    image = resolved.parent / image
-                if image.is_file():
-                    row["result_image_path"] = str(image.resolve())
-                    row["image_source"] = "result"
-                else:
-                    row["result_image_path"] = None
-                    row["image_source"] = "missing"
-                    fallback_ids.append(int(row["id"]))
-            if fallback_ids:
-                placeholders = ",".join("?" for _ in fallback_ids)
-                endings = {int(r["id"]): float(r["ended_at"] or r["started_at"]) for r in rows}
-                best = {}
-                for aid, ts, image_path, state in conn.execute(
-                        f"SELECT attempt_id,ts_capture,image_path,state FROM observations "
-                        f"WHERE attempt_id IN ({placeholders}) AND image_path IS NOT NULL", fallback_ids):
-                    aid = int(aid)
-                    image = Path(str(image_path))
-                    if not image.is_absolute():
-                        image = resolved.parent / image
-                    delta = abs(float(ts) - endings[aid])
-                    if delta <= 2.0 and image.is_file() and (aid not in best or delta < best[aid][0]):
-                        best[aid] = (delta, image, str(state or "unknown"))
-                for row in rows:
-                    recovered = best.get(int(row["id"]))
-                    if recovered:
-                        _, image, state = recovered
-                        row["result_image_path"] = str(image.resolve())
-                        row["image_source"] = f"nearby observation ({state}; may not show result card)"
-            return [row for row in rows if row.get("result_image_path")]
-        finally:
-            conn.close()
-
-    @classmethod
-    def manually_verified_score_index_from_path_readonly(cls, path):
-        """Read human-confirmed scores for a phone without opening its device."""
-        resolved = Path(path).resolve()
-        conn = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True, timeout=1.0)
-        try:
-            result = {}
-            for score, attempt_id in conn.execute("""
-                SELECT score,id FROM attempts
-                WHERE mode='ranked' AND status='complete' AND score_verified=1
-                  AND score_source='manual_review' AND score IS NOT NULL ORDER BY id
-            """):
-                result.setdefault(int(score), []).append(int(attempt_id))
-            return result
-        finally:
-            conn.close()
-
-    @classmethod
-    def manual_score_correction_count_from_path_readonly(cls, path):
-        resolved = Path(path).resolve()
-        conn = sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True, timeout=1.0)
-        try:
-            row = conn.execute("""
-                SELECT COUNT(*) FROM attempts WHERE mode='ranked' AND status='complete'
-                  AND score_verified=1 AND score_source='manual_review' AND score IS NOT NULL
-            """).fetchone()
-            return int(row[0])
-        finally:
-            conn.close()
 
     def stats(self, mode: str = "ranked") -> dict:
         r=self.db.execute("SELECT COUNT(*) attempts,COALESCE(MAX(CASE WHEN score_verified=1 THEN score END),0) best,COALESCE(AVG(CASE WHEN score_verified=1 THEN score END),0) avg,COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) total_score,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN score ELSE 0 END),0) unverified_score_total,COALESCE(SUM(CASE WHEN score IS NOT NULL AND score_verified=0 THEN 1 ELSE 0 END),0) unverified_score_count,COALESCE(SUM(CASE WHEN score IS NULL THEN 1 ELSE 0 END),0) missing_score_count,COALESCE(MAX(duration_s),0) best_duration,COALESCE(SUM(green_orbs),0) green,COALESCE(SUM(blue_orbs),0) blue,COALESCE(SUM(collisions),0) collisions,COALESCE(SUM(successful_passages),0) passages FROM attempts WHERE status='complete' AND mode=?",(mode,)).fetchone()
@@ -545,18 +373,6 @@ class AttemptStore:
 
         end = time.time() if now is None else float(now)
         start = end - hours * 3600
-        result = self.score_period_stats(start, end, mode)
-        result["hours"] = hours
-        return result
-
-    def score_period_stats(self, start: float, end: float, mode: str = "ranked") -> dict:
-        """Summarize verified scores for completed attempts within a timestamp range."""
-        start = float(start)
-        end = float(end)
-        if end < start:
-            raise ValueError("Period end must be at or after its start")
-        if mode not in ("ranked", "practice"):
-            raise ValueError(f"Unsupported game mode: {mode}")
         row = self.db.execute("""
             SELECT COUNT(*) AS completed_attempts,
                    COALESCE(SUM(CASE WHEN score_verified=1 THEN score ELSE 0 END),0) AS verified_points,
@@ -567,6 +383,7 @@ class AttemptStore:
         """, (mode, start, end)).fetchone()
         return {
             "mode": mode,
+            "hours": hours,
             "window_start": start,
             "window_end": end,
             "completed_attempts": int(row["completed_attempts"]),

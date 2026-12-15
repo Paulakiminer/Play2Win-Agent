@@ -58,8 +58,8 @@ class ScoreReader:
         if band.size:
             enlarged=cv2.resize(band,None,fx=3,fy=3,interpolation=cv2.INTER_CUBIC)
             text=self.read_text(enlarged)
-            match=re.search(r"\bSCORE\b\s*[:\-]?\s*([\d, ]{1,12})",text,re.IGNORECASE)
-            label_score=self._parse_grouped_score(match.group(1)) if match else None
+            match=re.search(r"\bSCORE\b\s*[:\-]?\s*(\d{1,7})\b",text,re.IGNORECASE)
+            label_score=int(match.group(1)) if match else None
             if label_score is None:
                 band_nums=re.findall(r"\b(\d{1,7})\b",text.replace(",",""))
                 if len(band_nums)==1:
@@ -110,8 +110,8 @@ class ScoreReader:
         candidates=independent_candidates
         if candidates and len(set(candidates))!=1:
             return None,"score_fields_disagree",f"band={text}; full={full_text}"
-        if candidates and gain_score is not None and gain_score!=candidates[0]:
-            return None,"score_fields_disagree",f"score={candidates[0]}; gain={gain_score}; full={full_text}; crop={gain_text}"
+        if score is not None and gain_score is not None and score!=gain_score:
+            return None,"score_fields_disagree",f"top={score}; gain={gain_score}; full={full_text}"
         if candidates:
             value=candidates[0]
             # The custom font renders 1 and 7 with the same seven-segment
@@ -119,56 +119,13 @@ class ScoreReader:
             # independently rendered +points line or SCORE text to agree.
             if any(digit in str(value) for digit in "17") and label_score!=value and gain_score!=value and cnn_score!=value:
                 return None,"ambiguous_one_seven",f"top={value}; label={label_score}; gain={gain_score}; full={full_text}; crop={gain_text}"
-            evidence=[]
-            if label_score==value:
-                evidence.append("score_label_ocr")
-            if score==value:
-                evidence.append("exact_score_glyphs")
+            source="score_label_ocr" if label_score is not None else "exact_score_glyphs" if score is not None else "manual_correction_cnn"
             if cnn_score==value:
-                evidence.append("manual_cnn")
+                source+="+manual_cnn"
             if gain_score==value:
-                evidence.append("gain_ocr")
-            source="+".join(evidence) or "unverified_reader"
+                source+="+gain_ocr"
             return value,source,f"band={text}; full={full_text}; gain={gain_text}; cnn_confidence={cnn_confidence:.4f}"
         return None,"unreadable",f"band={text}; full={full_text}; gain={gain_text}"
-
-    @staticmethod
-    def _parse_grouped_score(token: str) -> int | None:
-        """Parse OCR score text with valid optional thousands separators."""
-        token=re.sub(r"\s+","",str(token))
-        if not token:
-            return None
-        if "," in token:
-            groups=token.split(",")
-            if not (1<=len(groups[0])<=3 and groups[0].isdigit() and
-                    all(len(group)==3 and group.isdigit() for group in groups[1:])):
-                return None
-            digits="".join(groups)
-        else:
-            digits=token
-        if not digits.isdigit() or not 1<=len(digits)<=7:
-            return None
-        return int(digits)
-
-    @staticmethod
-    def verification_evidence(source: str, score: int) -> tuple[str, ...]:
-        """Return independent agreeing score fields sufficient for auto-verification.
-
-        A single OCR pass can provide a useful review suggestion, but cannot
-        promote a score into the trusted ledger. Scores containing 1 or 4 need
-        one of the separately printed text fields because those digits have
-        caused known glyph confusion in this font.
-        """
-        source = str(source or "")
-        evidence = tuple(name for name in (
-            "score_label_ocr", "exact_score_glyphs", "manual_cnn", "gain_ocr"
-        ) if name in source)
-        if len(evidence) < 2:
-            return ()
-        if any(digit in str(int(score)) for digit in "14") and not any(
-                name in evidence for name in ("score_label_ocr", "gain_ocr")):
-            return ()
-        return evidence
 
     def read_score(self,frame) -> tuple[int | None,str]:
         text=self.read_text(frame)
