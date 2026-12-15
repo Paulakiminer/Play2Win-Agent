@@ -79,6 +79,7 @@ class Dashboard:
         self.train_steps = tk.IntVar(value=int(config.get("ai_training_timesteps", 8192)))
         self.training_var = tk.StringVar(value="idle")
         self._build()
+        self._update_banner()
         self.run_minutes.trace_add("write", self._run_limit_controls_changed)
         self.shutdown_after_run.trace_add("write", self._run_limit_controls_changed)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
