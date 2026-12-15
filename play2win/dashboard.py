@@ -148,7 +148,7 @@ class Dashboard:
         ttk.Button(buttons, text="Pause / Resume", command=self.runner.pause).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(buttons, text="Stop", command=self.runner.stop).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(frame, text="Restart attempt", command=self.runner.request_restart).grid(row=4, column=0, sticky="ew", pady=4)
-        ttk.Checkbutton(frame, text="I authorize automated Ranked play on this device",
+        ttk.Checkbutton(frame, text="I authorize this app to send device input (game rules still apply)",
                         variable=self.auth_var, command=self._set_authorization).grid(row=5, column=0, sticky="w")
         ttk.Checkbutton(frame, text="Automatically retry after failure", variable=self.auto_var,
                         command=lambda: self.runner.set_auto_restart(self.auto_var.get())).grid(row=6, column=0, sticky="w", pady=2)
@@ -380,24 +380,47 @@ class Dashboard:
         self._refresh_run_limit_status()
 
     def _set_authorization(self):
+        # Save the user's device-input consent independently from the game's
+        # rules permission. Consent must never imply that Ranked automation is
+        # allowed by the service.
         value = bool(self.auth_var.get())
-        self.runner.config["ranked_automation_permitted"] = value
-        rules_permit = bool(self.config.get("ranked_rules_authorize_automation", False))
-        self.runner.automation_allowed = value and rules_permit and self.config.get("game_mode") == "ranked" and \
-            self.runner.runtime_mode in ("automation", "ai")
-        self.runner.log("Ranked input permission %s", "active" if self.runner.automation_allowed else "disabled; rule authorization not established")
+        self.config["ranked_automation_permitted"] = value
+        for runner in self.runners:
+            runner.config["ranked_automation_permitted"] = value
+            runner.automation_allowed = (
+                value
+                and bool(runner.config.get("ranked_rules_authorize_automation", False))
+                and runner.config.get("game_mode") == "ranked"
+                and runner.runtime_mode in ("automation", "ai")
+            )
+        try:
+            (ROOT / "config.json").write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+            saved = "saved"
+        except OSError as exc:
+            saved = f"session only; could not save config: {exc}"
+            self.runner.log("Could not save device-input consent: %s", exc)
+        self.runner.log("Device-input consent %s (%s); Ranked rules gate remains independent",
+                        "recorded" if value else "cleared", saved)
         self._update_banner()
 
     def _update_banner(self):
         mode = self.runner.runtime_mode
-        if not self.runner.automation_allowed:
-            text = f"{MODE_LABELS.get(mode, mode)} selected — RANKED INPUT DISABLED (authorization not established)"
+        consent = bool(self.config.get("ranked_automation_permitted", False))
+        rules_permit = bool(self.config.get("ranked_rules_authorize_automation", False))
+        if not consent:
+            text = "RANKED INPUT OFF — device-input consent is not recorded"
+        elif not rules_permit:
+            text = "CONSENT SAVED — RANKED INPUT OFF because game rules do not authorize automation"
+        elif self.config.get("game_mode") != "ranked" or mode not in ("automation", "ai"):
+            text = f"CONSENT SAVED — RANKED INPUT OFF for {MODE_LABELS.get(mode, mode)}"
+        elif not self.runner.automation_allowed:
+            text = "RANKED INPUT OFF — permission settings need to be refreshed"
         elif mode == "ai":
             text = "AI POLICY ACTIVE — taps are chosen by the loaded checkpoint"
         else:
             text = "AUTOMATION MODE — heuristic controller is tapping"
         self.observation_banner.configure(text=text,
-                                          foreground="#b03030" if "ONLY" in text or "DISABLED" in text else "#1a7f37")
+                                          foreground="#b03030" if "OFF" in text or "DISABLED" in text else "#1a7f37")
 
     def _start(self):
         if not self._save_limits():

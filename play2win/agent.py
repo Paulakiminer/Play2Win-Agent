@@ -390,8 +390,12 @@ class AgentRunner:
             self.status='AI selected but no checkpoint is loaded'
             self.log('AI mode selected without a policy checkpoint; gameplay input will not start')
         elif mode in ('automation','ai') and not self.automation_allowed:
-            self.status='Automation selected but disabled: Ranked permission not configured'
-            self.log('Automation mode selected; Ranked input remains disabled by permission gate')
+            if (self.config.get('ranked_automation_permitted',False)
+                    and not self.config.get('ranked_rules_authorize_automation',False)):
+                self.status='Device-input consent saved; Ranked input remains disabled by game rules'
+            else:
+                self.status='Ranked input disabled: device-input consent is not recorded'
+            self.log('Automation mode selected; consent and game-rules gates are reported separately')
         else:self.status='Observation only' if mode=='observation' else ('AI policy active' if mode=='ai' else 'Automation mode active')
 
     def request_restart(self):
